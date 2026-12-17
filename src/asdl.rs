@@ -15,15 +15,21 @@ use std::fmt;
 use std::fs;
 use std::path::Path;
 
-pub(crate) const BUILTIN_TYPES: &[&str] = &["identifier", "string", "int", "constant"];
+/// Built-in ASDL primitive types defined by the Zephyr ASDL specification.
+pub const BUILTIN_TYPES: &[&str] = &["identifier", "string", "int", "constant"];
 pub(crate) const KNOWN_ANNOTATIONS: &[&str] = &["stable"];
 
+/// Parsed ASDL module.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Module {
-    pub(crate) name: String,
-    pub(crate) version: u32,
-    pub(crate) dfns: Vec<Type>,
-    pub(crate) types: HashMap<String, TypeKind>,
+pub struct Module {
+    /// Module name from `module <Name>`.
+    pub name: String,
+    /// Schema version number (defaults to `1`).
+    pub version: u32,
+    /// Type definitions in declaration order.
+    pub dfns: Vec<Type>,
+    /// Lookup map from ASDL type name to its kind.
+    pub types: HashMap<String, TypeKind>,
 }
 
 impl Module {
@@ -41,11 +47,15 @@ impl Module {
     }
 }
 
+/// One top-level ASDL type definition.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Type {
-    pub(crate) name: String,
-    pub(crate) value: TypeKind,
-    pub(crate) annotations: Vec<String>,
+pub struct Type {
+    /// ASDL type name.
+    pub name: String,
+    /// Sum or product body of the type.
+    pub value: TypeKind,
+    /// Annotations attached to the type (for example `stable`).
+    pub annotations: Vec<String>,
 }
 
 impl Type {
@@ -58,14 +68,18 @@ impl Type {
     }
 }
 
+/// Body of an ASDL type definition.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum TypeKind {
+pub enum TypeKind {
+    /// Tagged union of one or more constructors.
     Sum(Sum),
+    /// Named record of fields.
     Product(Product),
 }
 
 impl TypeKind {
-    pub(crate) fn attributes(&self) -> &[Field] {
+    /// Returns the `attributes (...)` fields shared by all values of this type.
+    pub fn attributes(&self) -> &[Field] {
         match self {
             TypeKind::Sum(s) => &s.attributes,
             TypeKind::Product(p) => &p.attributes,
@@ -73,10 +87,13 @@ impl TypeKind {
     }
 }
 
+/// One constructor arm inside an ASDL [`Sum`] type.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Constructor {
-    pub(crate) name: String,
-    pub(crate) fields: Vec<Field>,
+pub struct Constructor {
+    /// Constructor name.
+    pub name: String,
+    /// Fields carried by this constructor.
+    pub fields: Vec<Field>,
 }
 
 impl Constructor {
@@ -85,19 +102,28 @@ impl Constructor {
     }
 }
 
+/// Cardinality modifier on an ASDL [`Field`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Quantifier {
+pub enum Quantifier {
+    /// Optional value (`?`).
     Optional,
+    /// Repeated sequence (`*`).
     Sequence,
 }
 
+/// One field in an ASDL product, constructor, or `attributes` clause.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Field {
-    pub(crate) ty: String,
-    pub(crate) name: Option<String>,
-    pub(crate) seq: bool,
-    pub(crate) opt: bool,
-    pub(crate) quantifiers: Vec<Quantifier>,
+pub struct Field {
+    /// ASDL type name of the field element.
+    pub ty: String,
+    /// Optional field name (`None` for positional fields).
+    pub name: Option<String>,
+    /// `true` when the outermost quantifier is [`Quantifier::Sequence`].
+    pub seq: bool,
+    /// `true` when the outermost quantifier is [`Quantifier::Optional`].
+    pub opt: bool,
+    /// Quantifiers attached to the field type in source order.
+    pub quantifiers: Vec<Quantifier>,
 }
 
 impl Field {
@@ -130,10 +156,13 @@ impl fmt::Display for Field {
     }
 }
 
+/// Sum type body (`Ctor1(...) | Ctor2(...) attributes (...)`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Sum {
-    pub(crate) types: Vec<Constructor>,
-    pub(crate) attributes: Vec<Field>,
+pub struct Sum {
+    /// Constructors of the sum type in declaration order.
+    pub types: Vec<Constructor>,
+    /// Common attributes shared by all constructors.
+    pub attributes: Vec<Field>,
 }
 
 impl Sum {
@@ -142,10 +171,13 @@ impl Sum {
     }
 }
 
+/// Product type body (`(field1, field2, ...) attributes (...)`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Product {
-    pub(crate) fields: Vec<Field>,
-    pub(crate) attributes: Vec<Field>,
+pub struct Product {
+    /// Record fields in declaration order.
+    pub fields: Vec<Field>,
+    /// Additional attributes attached to the product.
+    pub attributes: Vec<Field>,
 }
 
 impl Product {
@@ -154,10 +186,13 @@ impl Product {
     }
 }
 
+/// Syntax error produced while parsing an ASDL specification.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ASDLSyntaxError {
-    pub(crate) msg: String,
-    pub(crate) lineno: Option<usize>,
+pub struct ASDLSyntaxError {
+    /// Human-readable error message.
+    pub msg: String,
+    /// One-based line number when known.
+    pub lineno: Option<usize>,
 }
 
 impl ASDLSyntaxError {
@@ -179,7 +214,6 @@ impl fmt::Display for ASDLSyntaxError {
 }
 
 impl std::error::Error for ASDLSyntaxError {}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TokenKind {
     ConstructorId,
@@ -543,11 +577,13 @@ impl Default for ASDLParser {
     }
 }
 
-pub(crate) fn parse_str(buf: &str) -> Result<Module, ASDLSyntaxError> {
+/// Parses an ASDL module from a source string.
+pub fn parse_str(buf: &str) -> Result<Module, ASDLSyntaxError> {
     ASDLParser::new().parse(buf)
 }
 
-pub(crate) fn parse(filename: impl AsRef<Path>) -> Result<Module, Box<dyn std::error::Error>> {
+/// Reads and parses an ASDL module from `filename`.
+pub fn parse(filename: impl AsRef<Path>) -> Result<Module, Box<dyn std::error::Error>> {
     let content = fs::read_to_string(filename)?;
     Ok(parse_str(&content)?)
 }
@@ -618,7 +654,9 @@ impl Check {
     }
 }
 
-pub(crate) fn check_with_builtins(mod_node: &Module, builtins: &[&str]) -> Result<(), Vec<String>> {
+/// Checks that all referenced types exist (in `mod_node` or `builtins`) and
+/// that constructor names are unique across the module.
+pub fn check_with_builtins(mod_node: &Module, builtins: &[&str]) -> Result<(), Vec<String>> {
     let builtin_set: HashSet<&str> = builtins.iter().copied().collect();
     let mut v = Check::new();
     v.visit_module(mod_node);

@@ -26,8 +26,9 @@ const RUST_KEYWORDS: &[&str] = &[
     "macro", "override", "priv", "typeof", "unsized", "virtual", "yield",
 ];
 
+/// Error returned while validating or generating Rust AST code from an ASDL module.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct CodegenError(pub(crate) String);
+pub struct CodegenError(pub String);
 
 impl fmt::Display for CodegenError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -52,25 +53,40 @@ enum Backend {
     Owned,
 }
 
+/// Structural category of an ASDL type in generated Rust code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum InfoKind {
+pub enum InfoKind {
+    /// Record product type.
     Product,
+    /// Field-less enum (`Copy`, no arena lifetime).
     SimpleSum,
+    /// Tagged union with at least one constructor carrying fields.
     CompoundSum,
 }
 
+/// Rust layout and naming metadata computed for one ASDL type definition.
 #[derive(Debug, Clone)]
-struct TypeInfo {
-    name: String,
-    rust: String,
-    attributes: Vec<Field>,
-    kind: InfoKind,
-    fields: Vec<Field>,
-    constructors: Vec<Constructor>,
-    plain: bool,
-    copyable: bool,
-    arena: bool,
-    shared: bool,
+pub struct TypeInfo {
+    /// Original ASDL type name (for example `select_item`).
+    pub name: String,
+    /// Generated Rust type identifier (for example `SelectItem`).
+    pub rust: String,
+    /// Common `attributes (...)` fields shared by all values of this type.
+    pub attributes: Vec<Field>,
+    /// Product, simple sum, or compound sum classification.
+    pub kind: InfoKind,
+    /// Record fields (populated when `kind == InfoKind::Product`).
+    pub fields: Vec<Field>,
+    /// Constructors (populated for sum types).
+    pub constructors: Vec<Constructor>,
+    /// `true` when this product contains only built-in types, simple sums, or other plain products.
+    pub plain: bool,
+    /// `true` when this type derives `Copy` in the arena representation.
+    pub copyable: bool,
+    /// `true` when the arena representation carries an `'a` lifetime parameter.
+    pub arena: bool,
+    /// `true` when this product is emitted once in the shared module instead of per backend.
+    pub shared: bool,
 }
 
 impl TypeInfo {
@@ -114,12 +130,53 @@ impl TypeInfo {
         }
     }
 
-    fn compound(&self) -> bool {
+    pub(crate) fn compound(&self) -> bool {
         self.kind != InfoKind::SimpleSum && !self.plain
     }
 
-    fn tp(&self) -> &'static str {
+    /// Returns `true` when this type is passed by arena reference (`*Ref<'a>`) or `Box<T>`
+    /// rather than by value.
+    pub fn is_compound(&self) -> bool {
+        self.compound()
+    }
+
+    pub(crate) fn tp(&self) -> &'static str {
         if self.arena { "<'a>" } else { "" }
+    }
+
+    /// Returns `"<'a>"` when this type carries an arena lifetime, or `""` otherwise.
+    pub fn lifetime_param(&self) -> &'static str {
+        self.tp()
+    }
+}
+
+/// Validated Rust layout metadata for all types in an ASDL module.
+#[derive(Debug, Clone)]
+pub struct RustLayout {
+    /// ASDL type names in declaration order.
+    pub order: Vec<String>,
+    /// Lookup table from ASDL type name to its Rust [`TypeInfo`].
+    pub types: HashMap<String, TypeInfo>,
+}
+
+impl RustLayout {
+    /// Returns the [`TypeInfo`] for `name`, if defined in this module.
+    pub fn get(&self, name: &str) -> Option<&TypeInfo> {
+        self.types.get(name)
+    }
+
+    /// Returns the Rust type expression for `field` in the arena backend.
+    ///
+    /// `qual` is an optional module prefix (for example `"arena::"` or `""`).
+    pub fn arena_field_type(&self, field: &Field, qual: &str) -> Result<String, CodegenError> {
+        rust_type(field, &self.types, qual, Backend::Arena)
+    }
+
+    /// Returns the Rust type expression for `field` in the owned backend.
+    ///
+    /// `qual` is an optional module prefix (for example `"owned::"` or `""`).
+    pub fn owned_field_type(&self, field: &Field, qual: &str) -> Result<String, CodegenError> {
+        rust_type(field, &self.types, qual, Backend::Owned)
     }
 }
 
@@ -129,11 +186,19 @@ fn builtin_rust(ty: &str) -> Option<&'static str> {
         .find_map(|&(k, v)| (k == ty).then_some(v))
 }
 
-fn is_scalar_builtin(ty: &str) -> bool {
+/// Returns the Rust arena type name for a built-in ASDL primitive (for example `"&'a str"` for
+/// `"string"`), or `None` if `ty` is not a Rust-supported built-in.
+pub fn builtin_rust_type(ty: &str) -> Option<&'static str> {
+    builtin_rust(ty)
+}
+
+/// Returns `true` when `ty` is a scalar built-in primitive (`byte`, `int`, `long`, or `bool`).
+pub fn is_scalar_builtin(ty: &str) -> bool {
     SCALAR_BUILTINS.contains(&ty)
 }
 
-pub(crate) fn camel(name: &str) -> String {
+/// Converts a snake_case ASDL type name to its CamelCase Rust identifier.
+pub fn camel(name: &str) -> String {
     let mut out = String::new();
     for part in name.split('_') {
         let mut chars = part.chars();
@@ -147,7 +212,8 @@ pub(crate) fn camel(name: &str) -> String {
     out
 }
 
-pub(crate) fn uncamel(name: &str) -> String {
+/// Converts a CamelCase ASDL constructor name to a snake_case Rust identifier.
+pub fn uncamel(name: &str) -> String {
     let mut out = String::new();
     for (i, ch) in name.chars().enumerate() {
         if ch.is_uppercase() && i > 0 {
@@ -160,7 +226,8 @@ pub(crate) fn uncamel(name: &str) -> String {
     out
 }
 
-pub(crate) fn rust_field(name: &str) -> String {
+/// Escapes `name` with `r#` when it collides with a Rust keyword.
+pub fn rust_field(name: &str) -> String {
     if RUST_KEYWORDS.contains(&name) {
         format!("r#{name}")
     } else {
@@ -1519,7 +1586,8 @@ fn emit_delegating_sexpr(ws: &mut Vec<String>, info: &TypeInfo) {
     }
 }
 
-pub(crate) fn generate(mod_node: &Module, input_name: &str) -> Result<GeneratedRust, CodegenError> {
+/// Validates `mod_node` for Rust code generation and computes [`RustLayout`] metadata.
+pub fn analyze(mod_node: &Module, input_name: &str) -> Result<RustLayout, CodegenError> {
     let mut builtins: Vec<&str> = asdl::BUILTIN_TYPES.to_vec();
     for &(k, _) in BUILTIN_RUST {
         if !builtins.contains(&k) {
@@ -1531,15 +1599,21 @@ pub(crate) fn generate(mod_node: &Module, input_name: &str) -> Result<GeneratedR
     }
 
     let order: Vec<String> = mod_node.dfns.iter().map(|d| d.name.clone()).collect();
-    let mut infos: HashMap<String, TypeInfo> = mod_node
+    let mut types: HashMap<String, TypeInfo> = mod_node
         .dfns
         .iter()
         .map(|dfn| (dfn.name.clone(), TypeInfo::from_dfn(dfn)))
         .collect();
 
     validate(mod_node)?;
-    compute_value_semantics(&order, &mut infos);
-    validate_view_names(mod_node, &order, &infos)?;
+    compute_value_semantics(&order, &mut types);
+    validate_view_names(mod_node, &order, &types)?;
+
+    Ok(RustLayout { order, types })
+}
+
+pub(crate) fn generate(mod_node: &Module, input_name: &str) -> Result<GeneratedRust, CodegenError> {
+    let infos = analyze(mod_node, input_name)?.types;
 
     let mut shared = Vec::new();
     let mut arena = Vec::new();
