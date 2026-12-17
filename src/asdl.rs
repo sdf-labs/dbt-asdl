@@ -15,8 +15,8 @@ use std::fmt;
 use std::fs;
 use std::path::Path;
 
-/// Built-in ASDL primitive types defined by the Zephyr ASDL specification.
-pub const BUILTIN_TYPES: &[&str] = &["identifier", "string", "int", "constant"];
+/// Built-in ASDL primitive types for the dbt-asdl dialect.
+pub const BUILTIN_TYPES: &[&str] = &["identifier", "string", "byte", "int", "long", "bool"];
 pub(crate) const KNOWN_ANNOTATIONS: &[&str] = &["stable"];
 
 /// Parsed ASDL module.
