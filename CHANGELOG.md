@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0](https://github.com/sdf-labs/dbt-asdl/compare/v2.0.0...v2.1.0) - 2026-12-17
+
+### Added
+
+- expose read-only ASDL schema and Rust layout inspection API ([#30](https://github.com/sdf-labs/dbt-asdl/pull/30))
+
 ## [2.0.0](https://github.com/sdf-labs/dbt-asdl/compare/v1.0.1...v2.0.0) - 2026-10-23
 
 ### Other
