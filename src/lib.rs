@@ -77,16 +77,7 @@ mod tests {
         assert_eq!(mod_node.dfns.len(), 8);
         assert_eq!(mod_node.dfns[3].annotations, vec!["stable"]);
         assert_eq!(mod_node.dfns[5].annotations, vec!["stable"]);
-        let builtins = [
-            "identifier",
-            "string",
-            "int",
-            "constant",
-            "byte",
-            "long",
-            "bool",
-        ];
-        assert_eq!(check_with_builtins(&mod_node, &builtins), Ok(()));
+        assert_eq!(check_with_builtins(&mod_node, BUILTIN_TYPES), Ok(()));
     }
 
     #[test]
@@ -203,7 +194,7 @@ module Edge {
         let constant_ty = parse_str("module M { p = (constant c) }").unwrap();
         assert_eq!(
             generate(&constant_ty, "m.asdl").unwrap_err(),
-            CodegenError("unsupported field type 'constant' (field 'c')".to_string())
+            CodegenError("m.asdl: ASDL check failed".to_string())
         );
 
         let attr_kind = parse_str("module M { s = A(int x) attributes (int kind) }").unwrap();

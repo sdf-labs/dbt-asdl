@@ -1588,13 +1588,7 @@ fn emit_delegating_sexpr(ws: &mut Vec<String>, info: &TypeInfo) {
 
 /// Validates `mod_node` for Rust code generation and computes [`RustLayout`] metadata.
 pub fn analyze(mod_node: &Module, input_name: &str) -> Result<RustLayout, CodegenError> {
-    let mut builtins: Vec<&str> = asdl::BUILTIN_TYPES.to_vec();
-    for &(k, _) in BUILTIN_RUST {
-        if !builtins.contains(&k) {
-            builtins.push(k);
-        }
-    }
-    if asdl::check_with_builtins(mod_node, &builtins).is_err() {
+    if asdl::check_with_builtins(mod_node, asdl::BUILTIN_TYPES).is_err() {
         return Err(CodegenError(format!("{input_name}: ASDL check failed")));
     }
 

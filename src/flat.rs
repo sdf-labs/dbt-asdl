@@ -2,10 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::asdl::{self, Constructor, Field, Module, Type, TypeKind};
+use crate::asdl::{self, BUILTIN_TYPES, Constructor, Field, Module, Type, TypeKind};
 use crate::rust::{CodegenError, camel, rust_field, uncamel};
-
-const BUILTIN_TYPES: &[&str] = &["identifier", "string", "byte", "int", "long", "bool"];
 
 fn builtin_enc(ty: &str) -> Option<&'static str> {
     match ty {
@@ -1465,13 +1463,7 @@ pub(crate) fn generate_flat_from_module(
     input_name: &str,
     schema_hash: u64,
 ) -> Result<GeneratedFlat, CodegenError> {
-    let mut builtins: Vec<&str> = asdl::BUILTIN_TYPES.to_vec();
-    for &k in BUILTIN_TYPES {
-        if !builtins.contains(&k) {
-            builtins.push(k);
-        }
-    }
-    if asdl::check_with_builtins(mod_node, &builtins).is_err() {
+    if asdl::check_with_builtins(mod_node, BUILTIN_TYPES).is_err() {
         return Err(CodegenError(format!("{input_name}: ASDL check failed")));
     }
 
@@ -1907,13 +1899,7 @@ pub(crate) fn generate_cpp_flat_from_module(
     input_name: &str,
     schema_hash: u64,
 ) -> Result<String, CodegenError> {
-    let mut builtins: Vec<&str> = asdl::BUILTIN_TYPES.to_vec();
-    for &k in BUILTIN_TYPES {
-        if !builtins.contains(&k) {
-            builtins.push(k);
-        }
-    }
-    if asdl::check_with_builtins(mod_node, &builtins).is_err() {
+    if asdl::check_with_builtins(mod_node, BUILTIN_TYPES).is_err() {
         return Err(CodegenError(format!("{input_name}: ASDL check failed")));
     }
 
