@@ -34,6 +34,14 @@ pub use sexpr::{IdentList, Sexpr, StringList, StringListIter};
 /// Interned string type for ASDL `identifier` fields.
 pub use ustr::Ustr as Identifier;
 
+/// Read-only ASDL schema AST and parser API.
+pub mod schema {
+    pub use crate::asdl::{
+        ASDLSyntaxError, BUILTIN_TYPES, Constructor, Field, Module, Product, Quantifier, Sum, Type,
+        TypeKind, check_with_builtins, parse as parse_file, parse_str,
+    };
+}
+
 /// Target-language AST code generators.
 pub mod codegen {
     /// C++ AST code generation and runtime header emission for flat AST consumers.
@@ -42,10 +50,13 @@ pub mod codegen {
         pub use crate::flat_runtime::write_runtime_header;
     }
 
-    /// Rust AST code generation from ASDL specifications.
+    /// Rust AST code generation and layout inspection from ASDL specifications.
     pub mod rust {
         pub use crate::flat::generate_flat;
-        pub use crate::rust::generate_trees;
+        pub use crate::rust::{
+            CodegenError, InfoKind, RustLayout, TypeInfo, analyze, builtin_rust_type, camel,
+            generate_trees, is_scalar_builtin, rust_field, uncamel,
+        };
     }
 }
 
@@ -291,5 +302,63 @@ module Edge {
                 .convert
                 .contains("pub fn lower_p(b: &mut TreeBuilder, r: ast::P) -> PRef")
         );
+    }
+
+    #[test]
+    fn inspects_schema_and_rust_layout() {
+        let module = crate::schema::parse_str(MINI_SQL_ASDL).expect("mini_sql.asdl parses");
+        let layout = crate::codegen::rust::analyze(&module, "mini_sql.asdl")
+            .expect("mini_sql.asdl analyzes");
+        assert_eq!(layout.order.len(), module.dfns.len());
+
+        let span = layout.get("span").expect("span type exists");
+        assert_eq!(span.rust, "Span");
+        assert_eq!(span.kind, crate::codegen::rust::InfoKind::Product);
+        assert!(span.plain);
+        assert!(span.copyable);
+        assert!(span.shared);
+        assert!(!span.arena);
+        assert!(!span.is_compound());
+        assert_eq!(span.lifetime_param(), "");
+
+        let op = layout.get("bin_op").expect("bin_op exists");
+        assert_eq!(op.rust, "BinOp");
+        assert_eq!(op.kind, crate::codegen::rust::InfoKind::SimpleSum);
+        assert!(!op.is_compound());
+        assert!(!op.arena);
+
+        let expr = layout.get("expr").expect("expr exists");
+        assert_eq!(expr.rust, "Expr");
+        assert_eq!(expr.kind, crate::codegen::rust::InfoKind::CompoundSum);
+        assert!(expr.is_compound());
+        assert!(expr.arena);
+        assert_eq!(expr.lifetime_param(), "<'a>");
+
+        let binary_ctor = expr
+            .constructors
+            .iter()
+            .find(|c| c.name == "BinaryOp")
+            .expect("Binary constructor exists");
+        let left_field = &binary_ctor.fields[0];
+        assert_eq!(
+            layout
+                .arena_field_type(left_field, "")
+                .expect("arena field type"),
+            "ExprRef<'a>"
+        );
+        assert_eq!(
+            layout
+                .owned_field_type(left_field, "")
+                .expect("owned field type"),
+            "Box<Expr>"
+        );
+
+        assert_eq!(crate::codegen::rust::camel("select_item"), "SelectItem");
+        assert_eq!(crate::codegen::rust::uncamel("SelectItem"), "select_item");
+        assert_eq!(crate::codegen::rust::rust_field("type"), "r#type");
+        assert_eq!(crate::codegen::rust::rust_field("name"), "name");
+        assert_eq!(crate::codegen::rust::builtin_rust_type("string"), Some("&'a str"));
+        assert!(crate::codegen::rust::is_scalar_builtin("bool"));
+        assert!(!crate::codegen::rust::is_scalar_builtin("string"));
     }
 }
