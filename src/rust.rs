@@ -81,7 +81,7 @@ pub struct TypeInfo {
     pub constructors: Vec<Constructor>,
     /// `true` when this product contains only built-in types, simple sums, or other plain products.
     pub plain: bool,
-    /// `true` when this type derives `Copy` in the arena representation.
+    /// `true` when this product derives `Copy` and `Clone` in the arena representation.
     pub copyable: bool,
     /// `true` when the arena representation carries an `'a` lifetime parameter.
     pub arena: bool,

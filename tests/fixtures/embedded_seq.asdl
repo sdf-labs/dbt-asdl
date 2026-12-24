@@ -1,0 +1,7 @@
+module EmbeddedSeq {
+    holder = (int* xs)
+    by_value = (holder held)
+    by_option = (holder? held)
+    by_attribute = (int x) attributes (holder held)
+    outer = (by_value inner)
+}

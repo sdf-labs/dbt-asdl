@@ -465,4 +465,15 @@ module M {
         assert!(!trees.views.contains("crate::shared"));
         assert!(!trees.sexpr.contains("crate::shared"));
     }
+
+    #[test]
+    fn omits_arena_clone_when_a_sequence_product_is_embedded() {
+        let module = parse_str(include_str!("../tests/fixtures/embedded_seq.asdl")).unwrap();
+        let trees = generate(&module, "embedded_seq.asdl").expect("tree codegen succeeds");
+
+        for name in ["Holder", "ByValue", "ByOption", "ByAttribute", "Outer"] {
+            let expected = format!("#[derive(Debug, PartialEq, Eq)]\npub struct {name}<'a> {{");
+            assert!(trees.arena.contains(&expected), "{name} must not derive Clone");
+        }
+    }
 }
