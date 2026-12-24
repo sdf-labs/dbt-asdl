@@ -36,7 +36,6 @@ impl Span {
     }
 }
 
-
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum DataTypeKind {
     Int,
@@ -472,6 +471,7 @@ impl<'a> WhenThenRef<'a> {
         }
     }
 }
+
 /// A borrowed list of `when_then` nodes, in either tree
 /// representation.
 #[derive(Clone, Copy, Debug)]
@@ -917,6 +917,7 @@ impl<'a> ExprCastView<'a> {
         }
     }
 }
+
 /// A borrowed list of `expr` nodes, in either tree
 /// representation.
 #[derive(Clone, Copy, Debug)]

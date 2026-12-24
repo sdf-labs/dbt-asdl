@@ -6,8 +6,6 @@ expression: generated.owned
 
 pub use crate::shared::{Span, SharedWithAttr};
 
-
-
 /// A reference to an owned `plain_str` node.
 pub type PlainStrRef<'a> = &'a PlainStr;
 
@@ -23,6 +21,7 @@ impl PartialEq for PlainStr {
         self.text == other.text && self.count == other.count
     }
 }
+
 impl PlainStr {
     /// Set the `span` attribute.
     pub fn with_span(mut self, v: Span) -> Self {
@@ -34,7 +33,6 @@ impl PlainStr {
         self.span = v;
     }
 }
-
 
 /// A reference to an owned `plain_seq` node.
 pub type PlainSeqRef<'a> = &'a PlainSeq;

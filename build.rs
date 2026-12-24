@@ -4,9 +4,11 @@ use std::env;
 use std::path::PathBuf;
 
 #[allow(dead_code)]
-#[macro_use]
 #[path = "src/asdl.rs"]
 mod asdl;
+#[allow(dead_code)]
+#[path = "src/emission/mod.rs"]
+mod emission;
 #[allow(dead_code)]
 #[path = "src/flat.rs"]
 mod flat;
@@ -21,6 +23,7 @@ fn main() {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let asdl_path = manifest.join("tests/fixtures/mini_sql.asdl");
     println!("cargo:rerun-if-changed={}", asdl_path.display());
+    println!("cargo:rerun-if-changed={}", manifest.join("templates").display());
     if !asdl_path.exists() {
         return;
     }
@@ -30,6 +33,13 @@ fn main() {
         .expect("failed to generate Rust AST from mini_sql.asdl");
     flat::generate_flat(&asdl_path, out_dir.join("gen_flat.rs"))
         .expect("failed to generate flat Rust AST from mini_sql.asdl");
+
+    let no_shared_asdl = manifest.join("tests/fixtures/no_shared.asdl");
+    println!("cargo:rerun-if-changed={}", no_shared_asdl.display());
+    if no_shared_asdl.exists() {
+        rust::generate_trees(&no_shared_asdl, out_dir.join("no_shared.rs"))
+            .expect("failed to generate Rust AST from no_shared.asdl");
+    }
 
     let hpp_path = manifest.join("include/dbt_asdl/flat_runtime.hpp");
     let cpp_path = manifest.join("tests/flat_cpp.cpp");

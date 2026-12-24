@@ -1,0 +1,76 @@
+{%- macro struct_and_partial_eq(node, tp="") -%}
+#[derive({{ node.derives | join(", ") }})]
+pub struct {{ node.rust_name }}{{ tp }} {
+    {% for f in node.fields %}
+    pub {{ f.rust_name }}: {{ f.ty }},
+    {% endfor %}
+}
+{%- if node.custom_partial_eq %}
+
+
+impl{{ tp }} PartialEq for {{ node.rust_name }}{{ tp }} {
+    {% if node.partial_eq_cond %}
+    fn eq(&self, other: &Self) -> bool {
+        {{ node.partial_eq_cond }}
+    }
+    {% else %}
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+    {% endif %}
+}
+{%- endif -%}
+{%- endmacro -%}
+
+{%- macro product_def(item, tp="") -%}
+{{ struct_and_partial_eq(item, tp) }}
+{%- for attr in item.attr_setters %}
+
+
+impl{{ tp }} {{ item.rust_name }}{{ tp }} {
+    /// Set the `{{ attr.name }}` attribute.
+    pub fn with_{{ attr.name }}(mut self, v: {{ attr.ty }}) -> Self {
+        self.{{ attr.rust_name }} = v;
+        self
+    }
+    /// Set the `{{ attr.name }}` attribute in place, with no rebuild.
+    pub fn set_{{ attr.name }}(&mut self, v: {{ attr.ty }}) {
+        self.{{ attr.rust_name }} = v;
+    }
+}
+{%- endfor -%}
+{%- endmacro -%}
+
+{%- macro compound_sum_attr_setters(item) -%}
+{% for attr in item.attr_setters %}
+
+impl{{ item.tp }} {{ item.rust_name }}{{ item.tp }} {
+    /// Set the `{{ attr.name }}` attribute.
+    pub fn with_{{ attr.name }}(mut self, v: {{ attr.ty }}) -> Self {
+        self.set_{{ attr.name }}(v);
+        self
+    }
+    /// Set the `{{ attr.name }}` attribute in place, with no rebuild.
+    pub fn set_{{ attr.name }}(&mut self, v: {{ attr.ty }}) {
+        match self {
+            {% for ctor in item.ctors %}
+            Self::{{ ctor.rust_name }}(p) => p.set_{{ attr.name }}(v),
+            {% endfor %}
+        }
+    }
+}
+{% for ctor in item.ctors %}
+impl{{ ctor.tp }} {{ item.mod_name }}::{{ ctor.rust_name }}{{ ctor.tp }} {
+    /// Set the `{{ attr.name }}` attribute.
+    pub fn with_{{ attr.name }}(mut self, v: {{ attr.ty }}) -> Self {
+        self.{{ attr.rust_name }} = v;
+        self
+    }
+    /// Set the `{{ attr.name }}` attribute in place.
+    pub fn set_{{ attr.name }}(&mut self, v: {{ attr.ty }}) {
+        self.{{ attr.rust_name }} = v;
+    }
+}
+{% endfor %}
+{% endfor %}
+{%- endmacro -%}

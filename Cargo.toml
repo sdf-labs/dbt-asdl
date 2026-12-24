@@ -16,6 +16,8 @@ loader = ["dep:libloading"]
 
 [dependencies]
 libloading = { version = "0.8", optional = true }
+minijinja = { version = "2.24", default-features = false, features = ["builtins", "macros", "multi_template", "serde"] }
+serde = { version = "1", features = ["derive"] }
 ustr = "1.1.0"
 
 [dev-dependencies]
@@ -25,6 +27,8 @@ semver = "1.0.28"
 
 [build-dependencies]
 cc = "1"
+minijinja = { version = "2.24", default-features = false, features = ["builtins", "macros", "multi_template", "serde"] }
+serde = { version = "1", features = ["derive"] }
 
 [lints.rust]
 missing_docs = "warn"

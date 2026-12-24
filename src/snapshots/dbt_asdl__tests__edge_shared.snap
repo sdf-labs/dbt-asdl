@@ -22,6 +22,7 @@ impl PartialEq for SharedWithAttr {
         self.flag == other.flag && self.x == other.x
     }
 }
+
 impl SharedWithAttr {
     /// Set the `span` attribute.
     pub fn with_span(mut self, v: Span) -> Self {
