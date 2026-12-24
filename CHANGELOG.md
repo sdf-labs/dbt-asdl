@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.2](https://github.com/sdf-labs/dbt-asdl/compare/v2.1.1...v2.1.2) - 2026-12-24
+
+### Fixed
+
+- give self-referential products the arena lifetime ([#39](https://github.com/sdf-labs/dbt-asdl/pull/39))
+- skip arena Clone on products that embed a sequence product ([#38](https://github.com/sdf-labs/dbt-asdl/pull/38))
+
+### Other
+
+- replace emit! formatting with minijinja templates ([#34](https://github.com/sdf-labs/dbt-asdl/pull/34))
+
 ## [2.1.1](https://github.com/sdf-labs/dbt-asdl/compare/v2.1.0...v2.1.1) - 2026-12-17
 
 ### Fixed
