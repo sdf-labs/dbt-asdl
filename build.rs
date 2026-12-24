@@ -34,7 +34,7 @@ fn main() {
     flat::generate_flat(&asdl_path, out_dir.join("gen_flat.rs"))
         .expect("failed to generate flat Rust AST from mini_sql.asdl");
 
-    for stem in ["no_shared", "embedded_seq"] {
+    for stem in ["no_shared", "embedded_seq", "self_ref"] {
         let fixture = manifest.join(format!("tests/fixtures/{stem}.asdl"));
         println!("cargo:rerun-if-changed={}", fixture.display());
         if fixture.exists() {
