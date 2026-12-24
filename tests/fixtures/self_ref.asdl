@@ -1,0 +1,10 @@
+module SelfRef {
+    color = Red | Green
+    payload = (int x)
+    chain = (int v, chain? next)
+    ring = (int v, ring next)
+    scope = (int depth) attributes (scope? parent)
+    colored = (color c, colored? next)
+    trailing = (trailing? next, payload payload)
+    leading = (payload payload, leading? next)
+}

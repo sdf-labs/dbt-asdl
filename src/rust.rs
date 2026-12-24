@@ -329,11 +329,7 @@ fn compute_value_semantics(order: &[String], infos: &mut HashMap<String, TypeInf
         res
     }
 
-    fn needs_arena(
-        name: &str,
-        infos: &HashMap<String, TypeInfo>,
-        visiting: &mut HashSet<String>,
-    ) -> bool {
+    fn needs_arena(name: &str, infos: &HashMap<String, TypeInfo>) -> bool {
         let info = &infos[name];
         if info.kind == InfoKind::SimpleSum {
             return false;
@@ -345,16 +341,13 @@ fn compute_value_semantics(order: &[String], infos: &mut HashMap<String, TypeInf
             if f.seq || f.ty == "string" {
                 return true;
             }
+            // The recursion enters only plain products. A plain product cannot be part of a
+            // cycle, so the recursion ends.
             if let Some(t) = infos.get(&f.ty)
                 && t.kind != InfoKind::SimpleSum
-                && !visiting.contains(&f.ty)
+                && (t.compound() || needs_arena(&f.ty, infos))
             {
-                visiting.insert(name.to_string());
-                let sub = t.compound() || needs_arena(&f.ty, infos, visiting);
-                visiting.remove(name);
-                if sub {
-                    return true;
-                }
+                return true;
             }
         }
         false
@@ -372,9 +365,7 @@ fn compute_value_semantics(order: &[String], infos: &mut HashMap<String, TypeInf
         }
     }
     for name in order {
-        let mut visiting = HashSet::new();
-        visiting.insert(name.clone());
-        let arena = needs_arena(name, infos, &mut visiting);
+        let arena = needs_arena(name, infos);
         infos.get_mut(name).unwrap().arena = arena;
     }
 }

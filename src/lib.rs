@@ -476,4 +476,18 @@ module M {
             assert!(trees.arena.contains(&expected), "{name} must not derive Clone");
         }
     }
+
+    #[test]
+    fn gives_self_referential_products_the_arena_lifetime() {
+        let module = parse_str(include_str!("../tests/fixtures/self_ref.asdl")).unwrap();
+        let trees = generate(&module, "self_ref.asdl").expect("tree codegen succeeds");
+        let layout = crate::codegen::rust::analyze(&module, "self_ref.asdl").expect("analyzes");
+
+        for name in ["chain", "ring", "scope", "colored", "trailing", "leading"] {
+            let info = layout.get(name).expect("type exists");
+            assert!(info.arena, "{name} must carry the arena lifetime");
+            let expected = format!("pub struct {}<'a> {{", info.rust);
+            assert!(trees.arena.contains(&expected), "{name} must declare the arena lifetime");
+        }
+    }
 }
