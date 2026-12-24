@@ -9,9 +9,6 @@ use bumpalo::collections::Vec;
 
 pub use crate::shared::{CodeLocation, Span, BinOp};
 
-
-
-
 /// A reference to a `data_type` node in the parse arena.
 pub type DataTypeRef<'a> = &'a DataType<'a>;
 /// A mutable construction handle to a `data_type` node: a
@@ -69,6 +66,7 @@ pub enum DataType<'a> {
     Int(data_type::IntMut<'a>),
     Bool(data_type::BoolMut<'a>),
 }
+
 impl<'a> DataType<'a> {
     /// Set the `span` attribute.
     pub fn with_span(mut self, v: Span) -> Self {
@@ -142,7 +140,6 @@ impl data_type::Bool {
         self.nullable = v;
     }
 }
-
 
 impl data_type::Int {
     /// Deep-convert this payload into the self-owned tree.
@@ -249,6 +246,7 @@ pub enum Literal<'a> {
     String(literal::StringMut<'a>),
     Null(literal::NullMut<'a>),
 }
+
 impl<'a> Literal<'a> {
     /// Set the `span` attribute.
     pub fn with_span(mut self, v: Span) -> Self {
@@ -297,7 +295,6 @@ impl literal::Null {
         self.span = v;
     }
 }
-
 
 impl<'a> literal::Number<'a> {
     /// Deep-convert this payload into the self-owned tree.
@@ -483,6 +480,7 @@ pub enum Expr<'a> {
     Case(expr::CaseMut<'a>),
     Cast(expr::CastMut<'a>),
 }
+
 impl<'a> Expr<'a> {
     /// Set the `span` attribute.
     pub fn with_span(mut self, v: Span) -> Self {
@@ -555,7 +553,6 @@ impl<'a> expr::Cast<'a> {
         self.span = v;
     }
 }
-
 
 impl<'a> expr::Identifier<'a> {
     /// Deep-convert this payload into the self-owned tree.

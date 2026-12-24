@@ -22,8 +22,8 @@
 //!     .expect("failed to generate flat Rust AST from sql.asdl");
 //! ```
 
-#[macro_use]
 pub(crate) mod asdl;
+pub(crate) mod emission;
 pub(crate) mod flat;
 mod flat_runtime;
 pub(crate) mod rust;
@@ -64,7 +64,7 @@ pub mod codegen {
 mod tests {
     use crate::asdl::*;
     use crate::codegen::rust::{generate_flat, generate_trees};
-    use crate::flat::{fnv1a64, generate_flat_from_module};
+    use crate::flat::{fnv1a64, generate_cpp_flat_from_module, generate_flat_from_module};
     use crate::rust::{CodegenError, generate};
 
     const MINI_SQL_ASDL: &str = include_str!("../tests/fixtures/mini_sql.asdl");
@@ -351,5 +351,45 @@ module Edge {
         assert_eq!(crate::codegen::rust::builtin_rust_type("string"), Some("&'a str"));
         assert!(crate::codegen::rust::is_scalar_builtin("bool"));
         assert!(!crate::codegen::rust::is_scalar_builtin("string"));
+    }
+
+    #[test]
+    fn generates_mixed_bare_and_payload_sum_arms() {
+        let module = parse_str("module M { @stable expr = Lit(int value) | Empty }").unwrap();
+        let trees = generate(&module, "m.asdl").expect("tree codegen succeeds");
+        assert!(trees.arena.contains("    Empty,\n"));
+        assert!(
+            trees
+                .arena
+                .contains("Self::Empty => crate::owned::Expr::Empty,")
+        );
+        assert!(trees.owned.contains("    Empty,\n"));
+        assert!(
+            trees
+                .views
+                .contains("owned::Expr::Empty => ExprView::Empty,")
+        );
+        assert!(
+            trees
+                .sexpr
+                .contains("ExprView::Empty => out.push_str(\"Empty\"),")
+        );
+
+        let flat =
+            generate_flat_from_module(&module, "m.asdl", fnv1a64(b"")).expect("flat codegen");
+        assert!(
+            flat.flat
+                .contains("pub fn push_expr_empty(&mut self) -> ExprRef")
+        );
+        assert!(flat.flat.contains("variant 1: Empty (bare)"));
+        assert!(
+            flat.convert
+                .contains("ast::ExprView::Empty => b.push_expr_empty(),")
+        );
+
+        let cpp =
+            generate_cpp_flat_from_module(&module, "m.asdl", fnv1a64(b"")).expect("cpp codegen");
+        assert!(cpp.contains("Empty = 1,"));
+        assert!(!cpp.contains("as_empty"));
     }
 }

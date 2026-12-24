@@ -4,9 +4,11 @@ use std::env;
 use std::path::PathBuf;
 
 #[allow(dead_code)]
-#[macro_use]
 #[path = "src/asdl.rs"]
 mod asdl;
+#[allow(dead_code)]
+#[path = "src/emission/mod.rs"]
+mod emission;
 #[allow(dead_code)]
 #[path = "src/flat.rs"]
 mod flat;
@@ -21,6 +23,7 @@ fn main() {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let asdl_path = manifest.join("tests/fixtures/mini_sql.asdl");
     println!("cargo:rerun-if-changed={}", asdl_path.display());
+    println!("cargo:rerun-if-changed={}", manifest.join("templates").display());
     if !asdl_path.exists() {
         return;
     }

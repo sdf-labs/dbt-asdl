@@ -6,9 +6,6 @@ expression: owned
 
 pub use crate::shared::{CodeLocation, Span, BinOp};
 
-
-
-
 /// A reference to an owned `data_type` node.
 pub type DataTypeRef<'a> = &'a DataType;
 
@@ -52,6 +49,7 @@ pub enum DataType {
     Int(Box<data_type::Int>),
     Bool(Box<data_type::Bool>),
 }
+
 impl DataType {
     /// Set the `span` attribute.
     pub fn with_span(mut self, v: Span) -> Self {
@@ -126,7 +124,6 @@ impl data_type::Bool {
     }
 }
 
-
 /// A reference to an owned `literal` node.
 pub type LiteralRef<'a> = &'a Literal;
 
@@ -181,6 +178,7 @@ pub enum Literal {
     String(Box<literal::String>),
     Null(Box<literal::Null>),
 }
+
 impl Literal {
     /// Set the `span` attribute.
     pub fn with_span(mut self, v: Span) -> Self {
@@ -229,7 +227,6 @@ impl literal::Null {
         self.span = v;
     }
 }
-
 
 /// A reference to an owned `when_then` node.
 pub type WhenThenRef<'a> = &'a WhenThen;
@@ -332,6 +329,7 @@ pub enum Expr {
     Case(Box<expr::Case>),
     Cast(Box<expr::Cast>),
 }
+
 impl Expr {
     /// Set the `span` attribute.
     pub fn with_span(mut self, v: Span) -> Self {
@@ -404,7 +402,6 @@ impl expr::Cast {
         self.span = v;
     }
 }
-
 
 /// A reference to an owned `file` node.
 pub type FileRef<'a> = &'a File;

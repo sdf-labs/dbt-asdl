@@ -9,8 +9,6 @@ use bumpalo::collections::Vec;
 
 pub use crate::shared::{Span, SharedWithAttr};
 
-
-
 /// A reference to a `plain_str` node in the parse arena.
 pub type PlainStrRef<'a> = &'a PlainStr<'a>;
 /// A mutable construction handle to a `plain_str` node: a
@@ -32,6 +30,7 @@ impl<'a> PartialEq for PlainStr<'a> {
         self.text == other.text && self.count == other.count
     }
 }
+
 impl<'a> PlainStr<'a> {
     /// Set the `span` attribute.
     pub fn with_span(mut self, v: Span) -> Self {
@@ -43,7 +42,6 @@ impl<'a> PlainStr<'a> {
         self.span = v;
     }
 }
-
 
 impl<'a> PlainStr<'a> {
     /// Deep-convert this node into the self-owned tree.

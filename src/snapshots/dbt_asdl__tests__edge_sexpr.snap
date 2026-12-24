@@ -49,6 +49,7 @@ impl Sexpr for PlainStrRef<'_> {
         out.push(')');
     }
 }
+
 impl Sexpr for owned::PlainStr {
     fn write_sexpr(&self, out: &mut String) {
         PlainStrRef::Owned(self).write_sexpr(out);
@@ -80,6 +81,7 @@ impl Sexpr for PlainSeqRef<'_> {
         out.push(')');
     }
 }
+
 impl Sexpr for owned::PlainSeq {
     fn write_sexpr(&self, out: &mut String) {
         PlainSeqRef::Owned(self).write_sexpr(out);
