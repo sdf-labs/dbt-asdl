@@ -212,12 +212,8 @@ fn build_backend_product(
 
     let mut derives = Vec::new();
     if backend == Backend::Arena {
-        let cloneable = info.plain && !attrs.iter().chain(info.fields.iter()).any(|f| f.seq);
         if info.copyable {
-            derives.push("Copy");
-        }
-        if cloneable {
-            derives.push("Clone");
+            derives.extend(["Copy", "Clone"]);
         }
     } else {
         derives.push("Clone");
