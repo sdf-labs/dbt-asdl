@@ -88,6 +88,7 @@ pub(crate) struct BackendCtorModel {
 #[derive(Debug, Serialize)]
 pub(crate) struct ViewsFileContext {
     pub(crate) input_name: String,
+    pub(crate) has_shared: bool,
     pub(crate) items: Vec<ViewItemModel>,
 }
 
@@ -153,6 +154,7 @@ pub(crate) struct ListViewModel {
 #[derive(Debug, Serialize)]
 pub(crate) struct SexprFileContext {
     pub(crate) input_name: String,
+    pub(crate) has_shared: bool,
     pub(crate) items: Vec<SexprItemModel>,
     pub(crate) list_names: Vec<String>,
 }

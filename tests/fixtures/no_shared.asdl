@@ -1,0 +1,4 @@
+module NoShared {
+    marker = () attributes (string span_source)
+    expr = Tagged(marker m) | Named(string label) | Empty
+}

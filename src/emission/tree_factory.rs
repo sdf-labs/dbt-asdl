@@ -87,6 +87,7 @@ pub(crate) fn build_tree_contexts(
         }
     }
 
+    let has_shared = !shared_names.is_empty();
     Ok(TreeContexts {
         shared: SharedFileContext {
             input_name: input_name.to_string(),
@@ -104,10 +105,12 @@ pub(crate) fn build_tree_contexts(
         },
         views: ViewsFileContext {
             input_name: input_name.to_string(),
+            has_shared,
             items: view_items,
         },
         sexpr: SexprFileContext {
             input_name: input_name.to_string(),
+            has_shared,
             items: sexpr_items,
             list_names,
         },
@@ -253,10 +256,13 @@ fn payload_tp(
     ctor: &Constructor,
     infos: &HashMap<String, TypeInfo>,
 ) -> &'static str {
-    let arena = attrs
-        .iter()
-        .chain(ctor.fields.iter())
-        .any(|f| f.seq || f.ty == "string" || infos.get(&f.ty).is_some_and(|info| info.compound()));
+    let arena = attrs.iter().chain(ctor.fields.iter()).any(|f| {
+        f.seq
+            || f.ty == "string"
+            || infos
+                .get(&f.ty)
+                .is_some_and(|info| info.compound() || info.arena)
+    });
     if arena { "<'a>" } else { "" }
 }
 

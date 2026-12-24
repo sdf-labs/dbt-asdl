@@ -34,6 +34,13 @@ fn main() {
     flat::generate_flat(&asdl_path, out_dir.join("gen_flat.rs"))
         .expect("failed to generate flat Rust AST from mini_sql.asdl");
 
+    let no_shared_asdl = manifest.join("tests/fixtures/no_shared.asdl");
+    println!("cargo:rerun-if-changed={}", no_shared_asdl.display());
+    if no_shared_asdl.exists() {
+        rust::generate_trees(&no_shared_asdl, out_dir.join("no_shared.rs"))
+            .expect("failed to generate Rust AST from no_shared.asdl");
+    }
+
     let hpp_path = manifest.join("include/dbt_asdl/flat_runtime.hpp");
     let cpp_path = manifest.join("tests/flat_cpp.cpp");
     println!("cargo:rerun-if-changed={}", hpp_path.display());

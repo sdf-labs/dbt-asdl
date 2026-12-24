@@ -53,9 +53,20 @@ if(DBT_ASDL_CPP_SHIM AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/flat_cpp.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/mini_sql.asdl"
             "${DBT_ASDL_GEN_FLAT_HPP}"
         DEPENDS
+            "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/mini_sql.asdl"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/asdl.rs"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/flat.rs"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/lib.rs"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/main.rs"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/rust.rs"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/emission/flat_factory.rs"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/emission/flat_model.rs"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/emission/mod.rs"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/emission/template.rs"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/emission/tree_factory.rs"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/emission/tree_model.rs"
+            "${CMAKE_CURRENT_SOURCE_DIR}/templates/Flat.hpp.jinja"
         VERBATIM
     )
     add_library(dbt_asdl_cpp_shim OBJECT tests/flat_cpp.cpp "${DBT_ASDL_GEN_FLAT_HPP}")

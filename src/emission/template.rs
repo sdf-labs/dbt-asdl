@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use minijinja::{Environment, UndefinedBehavior};
@@ -6,8 +5,7 @@ use serde::Serialize;
 
 use crate::rust::CodegenError;
 
-pub(crate) const TEMPLATE_DIR_ENV_VAR: &str = "DBT_ASDL_TEMPLATE_DIR";
-
+const TREE_MACROS_RS_TEMPLATE: &str = include_str!("../../templates/TreeMacros.rs.jinja");
 const SHARED_RS_TEMPLATE: &str = include_str!("../../templates/Shared.rs.jinja");
 const ARENA_RS_TEMPLATE: &str = include_str!("../../templates/Arena.rs.jinja");
 const OWNED_RS_TEMPLATE: &str = include_str!("../../templates/Owned.rs.jinja");
@@ -84,6 +82,8 @@ fn embedded_environment() -> &'static Environment<'static> {
     ENV.get_or_init(|| {
         let mut env = Environment::new();
         configure_environment(&mut env);
+        env.add_template("TreeMacros.rs.jinja", TREE_MACROS_RS_TEMPLATE)
+            .expect("embedded minijinja template must parse");
         for kind in TemplateKind::ALL {
             env.add_template(kind.file_name(), kind.embedded_source())
                 .expect("embedded minijinja template must parse");
@@ -93,18 +93,6 @@ fn embedded_environment() -> &'static Environment<'static> {
 }
 
 pub(crate) fn render<T: Serialize>(kind: TemplateKind, ctx: &T) -> Result<String, CodegenError> {
-    if let Some(dir) = std::env::var_os(TEMPLATE_DIR_ENV_VAR) {
-        let path = PathBuf::from(dir).join(kind.file_name());
-        let source = std::fs::read_to_string(&path).map_err(|err| {
-            CodegenError(format!("cannot read template {}: {err}", path.display()))
-        })?;
-        let mut env = Environment::new();
-        configure_environment(&mut env);
-        return env
-            .render_named_str(kind.file_name(), &source, ctx)
-            .map_err(|err| CodegenError(format!("template {} failed: {err}", kind.file_name())));
-    }
-
     embedded_environment()
         .get_template(kind.file_name())
         .and_then(|tmpl| tmpl.render(ctx))
