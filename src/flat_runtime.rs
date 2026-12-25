@@ -2,7 +2,7 @@ use std::fmt::Write as _;
 use std::marker::PhantomData;
 use std::ptr::NonNull;
 
-use crate::sexpr::write_escaped;
+use crate::sexpr::{Sexpr, write_escaped};
 
 /// The C++17 header source for the host-side [`Tree`] wrapper of [`FlatTree`].
 pub const FLAT_RUNTIME_HPP: &str = include_str!("../include/dbt_asdl/flat_runtime.hpp");
@@ -95,11 +95,11 @@ pub struct FlatSeq {
     pub len: u32,
 }
 
-/// An optional boolean value in the flat C ABI layout.
+/// Optional boolean value in the flat C ABI layout.
 #[repr(transparent)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Eq)]
 pub struct OptBool {
-    /// The encoded boolean value (`0` for `false`, `1` for `true`, or [`NONE_U8`] for `None`).
+    /// Encoded boolean value (`0` for `false`, `1` for `true`, or [`NONE_U8`] for `None`).
     pub value: u8,
 }
 
@@ -107,33 +107,85 @@ impl OptBool {
     /// The `None` sentinel for an optional boolean field.
     pub const NONE: Self = OptBool { value: NONE_U8 };
 
+    /// Wraps `value` as a present optional boolean.
+    #[inline]
+    pub const fn some(value: bool) -> Self {
+        OptBool { value: value as u8 }
+    }
+
     /// Returns `true` if this value holds the `None` sentinel.
-    pub fn is_none(self) -> bool {
+    #[inline]
+    pub const fn is_none(self) -> bool {
         self.value == NONE_U8
     }
 
-    /// Returns `Some(bool)` if a value is present, or `None` if this value is `None`.
-    pub fn get(self) -> Option<bool> {
-        (self.value != NONE_U8).then_some(self.value != 0)
+    /// Returns `true` if a boolean value is present.
+    #[inline]
+    pub const fn is_some(self) -> bool {
+        self.value != NONE_U8
     }
-}
 
-impl From<Option<bool>> for OptBool {
-    fn from(v: Option<bool>) -> Self {
-        match v {
-            Some(value) => OptBool { value: value as u8 },
-            None => OptBool::NONE,
+    /// Returns `Some(bool)` when present, or `None` when absent.
+    #[inline]
+    pub const fn get(self) -> Option<bool> {
+        if self.value == NONE_U8 {
+            None
+        } else {
+            Some(self.value != 0)
         }
     }
 }
 
-/// An optional byte (`u8`) value in the flat C ABI layout.
+impl Default for OptBool {
+    #[inline]
+    fn default() -> Self {
+        Self::NONE
+    }
+}
+
+impl PartialEq for OptBool {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.get() == other.get()
+    }
+}
+
+impl std::hash::Hash for OptBool {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.get().hash(state);
+    }
+}
+
+impl std::fmt::Debug for OptBool {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.get(), f)
+    }
+}
+
+impl From<Option<bool>> for OptBool {
+    #[inline]
+    fn from(v: Option<bool>) -> Self {
+        match v {
+            Some(value) => Self::some(value),
+            None => Self::NONE,
+        }
+    }
+}
+
+impl Sexpr for OptBool {
+    fn write_sexpr(&self, out: &mut String) {
+        self.get().write_sexpr(out);
+    }
+}
+
+/// Optional byte (`u8`) value in the flat C ABI layout.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Eq)]
 pub struct OptByte {
-    /// A non-zero value indicates that a byte value is present. Zero indicates `None`.
+    /// Non-zero when a byte value is present, or `0` for `None`.
     pub is_some: u8,
-    /// The byte payload when `is_some` is not zero.
+    /// Byte payload when `is_some` is not zero.
     pub value: u8,
 }
 
@@ -144,39 +196,91 @@ impl OptByte {
         value: 0,
     };
 
+    /// Wraps `value` as a present optional byte.
+    #[inline]
+    pub const fn some(value: u8) -> Self {
+        OptByte { is_some: 1, value }
+    }
+
     /// Returns `true` if this value is `None`.
-    pub fn is_none(self) -> bool {
+    #[inline]
+    pub const fn is_none(self) -> bool {
         self.is_some == 0
     }
 
-    /// Returns `Some(value)` if `is_some` is not zero, or `None` if `is_some` is zero.
-    pub fn get(self) -> Option<u8> {
-        (self.is_some != 0).then_some(self.value)
+    /// Returns `true` if a byte value is present.
+    #[inline]
+    pub const fn is_some(self) -> bool {
+        self.is_some != 0
     }
-}
 
-impl From<Option<u8>> for OptByte {
-    fn from(v: Option<u8>) -> Self {
-        match v {
-            Some(value) => OptByte { is_some: 1, value },
-            None => OptByte::NONE,
+    /// Returns `Some(value)` when `is_some` is not zero, or `None` when zero.
+    #[inline]
+    pub const fn get(self) -> Option<u8> {
+        if self.is_some == 0 {
+            None
+        } else {
+            Some(self.value)
         }
     }
 }
 
-/// An optional 32-bit signed integer (`i32`) value in the flat C ABI layout.
+impl Default for OptByte {
+    #[inline]
+    fn default() -> Self {
+        Self::NONE
+    }
+}
+
+impl PartialEq for OptByte {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.get() == other.get()
+    }
+}
+
+impl std::hash::Hash for OptByte {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.get().hash(state);
+    }
+}
+
+impl std::fmt::Debug for OptByte {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.get(), f)
+    }
+}
+
+impl From<Option<u8>> for OptByte {
+    #[inline]
+    fn from(v: Option<u8>) -> Self {
+        match v {
+            Some(value) => Self::some(value),
+            None => Self::NONE,
+        }
+    }
+}
+
+impl Sexpr for OptByte {
+    fn write_sexpr(&self, out: &mut String) {
+        self.get().write_sexpr(out);
+    }
+}
+
+/// Optional 32-bit signed integer (`i32`) value in the flat C ABI layout.
 #[repr(transparent)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct OptInt {
-    /// The integer payload, or [`NONE_I32`] for `None`.
+    /// Integer payload, or [`NONE_I32`] for `None`.
     pub value: i32,
 }
 
-/// An optional 64-bit signed integer (`i64`) value in the flat C ABI layout.
+/// Optional 64-bit signed integer (`i64`) value in the flat C ABI layout.
 #[repr(transparent)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct OptLong {
-    /// The 64-bit integer payload, or [`NONE_I64`] for `None`.
+    /// 64-bit integer payload, or [`NONE_I64`] for `None`.
     pub value: i64,
 }
 
@@ -186,26 +290,62 @@ macro_rules! opt_scalar {
             /// The `None` sentinel for this optional scalar type.
             pub const NONE: Self = $t { value: $none };
 
+            /// Wraps `value` as a present optional scalar.
+            #[inline]
+            pub const fn some(value: $v) -> Self {
+                debug_assert!(value != $none, "value collides with NONE sentinel");
+                $t { value }
+            }
+
             /// Returns `true` if this value holds the `None` sentinel.
-            pub fn is_none(self) -> bool {
+            #[inline]
+            pub const fn is_none(self) -> bool {
                 self.value == $none
             }
 
-            /// Returns `Some(value)` if a value is present, or `None` if this value is `None`.
-            pub fn get(self) -> Option<$v> {
-                (self.value != $none).then_some(self.value)
+            /// Returns `true` if a value is present.
+            #[inline]
+            pub const fn is_some(self) -> bool {
+                self.value != $none
+            }
+
+            /// Returns `Some(value)` when present, or `None` when absent.
+            #[inline]
+            pub const fn get(self) -> Option<$v> {
+                if self.value == $none {
+                    None
+                } else {
+                    Some(self.value)
+                }
+            }
+        }
+
+        impl Default for $t {
+            #[inline]
+            fn default() -> Self {
+                Self::NONE
             }
         }
 
         impl From<Option<$v>> for $t {
+            #[inline]
             fn from(v: Option<$v>) -> Self {
                 match v {
-                    Some(value) => {
-                        debug_assert_ne!(value, $none, "value collides with NONE sentinel");
-                        $t { value }
-                    }
-                    None => $t::NONE,
+                    Some(value) => Self::some(value),
+                    None => Self::NONE,
                 }
+            }
+        }
+
+        impl std::fmt::Debug for $t {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                std::fmt::Debug::fmt(&self.get(), f)
+            }
+        }
+
+        impl Sexpr for $t {
+            fn write_sexpr(&self, out: &mut String) {
+                self.get().write_sexpr(out);
             }
         }
     };
@@ -213,6 +353,101 @@ macro_rules! opt_scalar {
 
 opt_scalar!(OptInt, i32, NONE_I32);
 opt_scalar!(OptLong, i64, NONE_I64);
+
+/// Marker trait for `#[repr(u8)]` ASDL simple sum enums.
+pub trait SimpleSum: Copy + Eq {
+    /// Converts this variant into its `u8` discriminant (`0..255`).
+    fn into_u8(self) -> u8;
+
+    /// Converts a `u8` discriminant back into a variant, or returns `None` if invalid.
+    fn from_u8(v: u8) -> Option<Self>;
+}
+
+/// Optional 1-byte wrapper for a `#[repr(u8)]` [`SimpleSum`] enum.
+///
+/// Stores [`NONE_U8`] (`0xFF`) for `None`, and the variant discriminant `0..254` for `Some`.
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct OptEnum<T: SimpleSum> {
+    raw: u8,
+    _marker: PhantomData<T>,
+}
+
+impl<T: SimpleSum> OptEnum<T> {
+    /// The `None` sentinel for an optional simple sum field.
+    pub const NONE: Self = Self {
+        raw: NONE_U8,
+        _marker: PhantomData,
+    };
+
+    /// Wraps `value` as a present optional simple sum.
+    #[inline]
+    pub fn some(value: T) -> Self {
+        let raw = value.into_u8();
+        debug_assert_ne!(raw, NONE_U8, "simple sum discriminant collides with NONE_U8");
+        Self {
+            raw,
+            _marker: PhantomData,
+        }
+    }
+
+    /// Returns `true` if this value holds the `None` sentinel.
+    #[inline]
+    pub const fn is_none(self) -> bool {
+        self.raw == NONE_U8
+    }
+
+    /// Returns `true` if a variant is present.
+    #[inline]
+    pub const fn is_some(self) -> bool {
+        self.raw != NONE_U8
+    }
+
+    /// Returns `Some(variant)` when present, or `None` when absent.
+    #[inline]
+    pub fn get(self) -> Option<T> {
+        if self.raw == NONE_U8 {
+            None
+        } else {
+            T::from_u8(self.raw)
+        }
+    }
+
+    /// Returns the encoded discriminant byte, or [`NONE_U8`] for `None`.
+    #[inline]
+    pub const fn raw(self) -> u8 {
+        self.raw
+    }
+}
+
+impl<T: SimpleSum> Default for OptEnum<T> {
+    #[inline]
+    fn default() -> Self {
+        Self::NONE
+    }
+}
+
+impl<T: SimpleSum> From<Option<T>> for OptEnum<T> {
+    #[inline]
+    fn from(value: Option<T>) -> Self {
+        match value {
+            Some(v) => Self::some(v),
+            None => Self::NONE,
+        }
+    }
+}
+
+impl<T: SimpleSum + std::fmt::Debug> std::fmt::Debug for OptEnum<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.get(), f)
+    }
+}
+
+impl<T: SimpleSum + Sexpr> Sexpr for OptEnum<T> {
+    fn write_sexpr(&self, out: &mut String) {
+        self.get().write_sexpr(out);
+    }
+}
 
 /// The number of low bits that store the payload index in a packed sum reference.
 pub const SUM_PAYLOAD_BITS: u32 = 24;
@@ -1574,9 +1809,9 @@ mod tests {
 
     use super::{
         FlatCtorInfo, FlatDialect, FlatFieldInfo, FlatName, FlatSchema, FlatSection, FlatSeq,
-        FlatTree, FlatTypeInfo, NONE_I32, NONE_I64, NONE_U8, Node, OptBool, OptByte, OptInt,
-        OptLong, SEQ_INDEX_MASK, SUM_PAYLOAD_MASK, SeqView, Tree, Value, pack_seq_view,
-        pack_sum_ref, unpack_seq_view, unpack_sum_ref,
+        FlatTree, FlatTypeInfo, NONE_I32, NONE_I64, NONE_U8, Node, OptBool, OptByte, OptEnum,
+        OptInt, OptLong, SEQ_INDEX_MASK, SUM_PAYLOAD_MASK, SeqView, Sexpr, SimpleSum, Tree, Value,
+        pack_seq_view, pack_sum_ref, unpack_seq_view, unpack_sum_ref,
     };
 
     #[test]
@@ -1702,5 +1937,145 @@ mod tests {
             assert_eq!(size_of::<Value<'_>>(), 24);
             assert_eq!(align_of::<Value<'_>>(), 8);
         }
+    }
+
+    #[test]
+    fn opt_scalars_and_opt_enum_layouts_and_behavior() {
+        use std::mem::{needs_drop, offset_of};
+
+        #[repr(u8)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        enum TestOp {
+            Add = 0,
+            Sub = 1,
+        }
+
+        impl SimpleSum for TestOp {
+            fn into_u8(self) -> u8 {
+                self as u8
+            }
+
+            fn from_u8(v: u8) -> Option<Self> {
+                match v {
+                    0 => Some(Self::Add),
+                    1 => Some(Self::Sub),
+                    _ => None,
+                }
+            }
+        }
+
+        impl Sexpr for TestOp {
+            fn write_sexpr(&self, out: &mut String) {
+                match self {
+                    Self::Add => out.push_str("Add"),
+                    Self::Sub => out.push_str("Sub"),
+                }
+            }
+        }
+
+        assert!(!needs_drop::<OptBool>());
+        assert!(!needs_drop::<OptByte>());
+        assert!(!needs_drop::<OptInt>());
+        assert!(!needs_drop::<OptLong>());
+        assert!(!needs_drop::<OptEnum<TestOp>>());
+
+        assert_eq!(size_of::<OptBool>(), 1);
+        assert_eq!(align_of::<OptBool>(), 1);
+        assert_eq!(size_of::<OptByte>(), 2);
+        assert_eq!(align_of::<OptByte>(), 1);
+        assert_eq!(offset_of!(OptByte, is_some), 0);
+        assert_eq!(offset_of!(OptByte, value), 1);
+        assert_eq!(size_of::<OptInt>(), 4);
+        assert_eq!(align_of::<OptInt>(), 4);
+        assert_eq!(size_of::<OptLong>(), 8);
+        assert_eq!(align_of::<OptLong>(), 8);
+        assert_eq!(size_of::<OptEnum<TestOp>>(), 1);
+        assert_eq!(align_of::<OptEnum<TestOp>>(), 1);
+        assert_eq!(offset_of!(OptEnum<TestOp>, raw), 0);
+
+        assert_eq!(OptBool::default(), OptBool::NONE);
+        assert!(OptBool::NONE.is_none());
+        assert!(!OptBool::NONE.is_some());
+        assert_eq!(OptBool::NONE.get(), None);
+        assert_eq!(OptBool::NONE.to_sexpr(), "None");
+        assert!(OptBool::some(true).is_some());
+        assert_eq!(OptBool::some(true).get(), Some(true));
+        assert_eq!(OptBool::some(false).get(), Some(false));
+        assert_eq!(OptBool::some(true).to_sexpr(), "true");
+        assert_eq!(OptBool::from(Some(false)), OptBool::some(false));
+
+        assert_eq!(OptByte::default(), OptByte::NONE);
+        assert!(OptByte::NONE.is_none());
+        assert_eq!(OptByte::NONE.to_sexpr(), "None");
+        assert!(OptByte::some(0).is_some());
+        assert_eq!(OptByte::some(0).get(), Some(0));
+        assert_eq!(OptByte::some(255).get(), Some(255));
+        assert_eq!(OptByte::some(42).to_sexpr(), "42");
+
+        assert_eq!(OptInt::default(), OptInt::NONE);
+        assert!(OptInt::NONE.is_none());
+        assert_eq!(OptInt::NONE.to_sexpr(), "None");
+        assert!(OptInt::some(-7).is_some());
+        assert_eq!(OptInt::some(-7).get(), Some(-7));
+        assert_eq!(OptInt::some(-7).to_sexpr(), "-7");
+
+        assert_eq!(OptLong::default(), OptLong::NONE);
+        assert!(OptLong::NONE.is_none());
+        assert_eq!(OptLong::NONE.to_sexpr(), "None");
+        assert!(OptLong::some(9_000_000_000).is_some());
+        assert_eq!(OptLong::some(9_000_000_000).get(), Some(9_000_000_000));
+        assert_eq!(OptLong::some(9_000_000_000).to_sexpr(), "9000000000");
+
+        let none_op = OptEnum::<TestOp>::default();
+        assert_eq!(none_op, OptEnum::NONE);
+        assert!(none_op.is_none());
+        assert!(!none_op.is_some());
+        assert_eq!(none_op.get(), None);
+        assert_eq!(format!("{none_op:?}"), "None");
+        assert_eq!(none_op.to_sexpr(), "None");
+
+        let add_op = OptEnum::some(TestOp::Add);
+        assert!(add_op.is_some());
+        assert!(!add_op.is_none());
+        assert_eq!(add_op.raw(), 0);
+        assert_eq!(add_op.get(), Some(TestOp::Add));
+        assert_eq!(format!("{add_op:?}"), "Some(Add)");
+        assert_eq!(add_op.to_sexpr(), "Add");
+        assert_eq!(OptEnum::from(Some(TestOp::Sub)), OptEnum::some(TestOp::Sub));
+        assert_eq!(OptEnum::<TestOp>::from(None), OptEnum::NONE);
+
+        fn hash_of<T: std::hash::Hash>(value: &T) -> u64 {
+            let mut h = std::hash::DefaultHasher::new();
+            value.hash(&mut h);
+            std::hash::Hasher::finish(&h)
+        }
+
+        let dirty_none_byte = OptByte {
+            is_some: 0,
+            value: 42,
+        };
+        assert!(dirty_none_byte.is_none());
+        assert_eq!(dirty_none_byte, OptByte::NONE);
+        assert_eq!(hash_of(&dirty_none_byte), hash_of(&OptByte::NONE));
+        assert_eq!(format!("{dirty_none_byte:?}"), "None");
+
+        let alt_some_byte = OptByte {
+            is_some: 2,
+            value: 7,
+        };
+        assert_eq!(alt_some_byte, OptByte::some(7));
+        assert_eq!(hash_of(&alt_some_byte), hash_of(&OptByte::some(7)));
+        assert_eq!(format!("{alt_some_byte:?}"), "Some(7)");
+
+        let alt_true_bool = OptBool { value: 2 };
+        assert_eq!(alt_true_bool, OptBool::some(true));
+        assert_eq!(hash_of(&alt_true_bool), hash_of(&OptBool::some(true)));
+        assert_eq!(format!("{alt_true_bool:?}"), "Some(true)");
+        assert_eq!(format!("{:?}", OptBool::NONE), "None");
+
+        assert_eq!(format!("{:?}", OptInt::NONE), "None");
+        assert_eq!(format!("{:?}", OptInt::some(-7)), "Some(-7)");
+        assert_eq!(format!("{:?}", OptLong::NONE), "None");
+        assert_eq!(format!("{:?}", OptLong::some(9)), "Some(9)");
     }
 }

@@ -22,6 +22,7 @@
 //!     .expect("failed to generate flat Rust AST from sql.asdl");
 //! ```
 
+mod arena;
 pub(crate) mod asdl;
 pub(crate) mod emission;
 pub(crate) mod flat;
@@ -29,10 +30,9 @@ mod flat_runtime;
 pub(crate) mod rust;
 mod sexpr;
 
+pub use arena::{ARENA_LIST_INLINE_CAPACITY, Arena, ArenaList, ArenaStr, OptStr};
 pub use flat_runtime::*;
-pub use sexpr::{IdentList, Sexpr, StringList, StringListIter};
-/// Interned string type for ASDL `identifier` fields.
-pub use ustr::Ustr as Identifier;
+pub use sexpr::{Sexpr, StringList, StringListIter};
 
 /// Read-only ASDL schema AST and parser API.
 pub mod schema {

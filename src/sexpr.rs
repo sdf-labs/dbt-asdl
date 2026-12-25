@@ -1,5 +1,5 @@
+use crate::arena::ArenaStr;
 use std::fmt::Write as _;
-use ustr::Ustr;
 
 /// Canonical S-expression writer for AST nodes and primitive values.
 ///
@@ -49,7 +49,7 @@ impl Sexpr for str {
     }
 }
 
-impl Sexpr for Ustr {
+impl Sexpr for Box<str> {
     fn write_sexpr(&self, out: &mut String) {
         write_escaped(self, out);
     }
@@ -125,20 +125,17 @@ pub(crate) fn write_escaped(s: &str, out: &mut String) {
     out.push('"');
 }
 
-/// A borrowed slice of interned identifiers, identical in both arena and owned trees.
-pub type IdentList<'a> = &'a [Ustr];
-
-/// A borrowed list of strings in either tree representation.
+/// Borrowed list of strings or identifiers in either tree representation.
 ///
-/// The arena tree stores bump-allocated `&'a str` slices, and the owned tree
-/// stores `Box<str>` slices. Both representations yield `&'a str` items.
+/// The arena tree stores [`ArenaStr`] slices, and the owned tree stores
+/// `Box<str>` slices. Both representations yield `&'a str` items.
 ///
 /// # Examples
 ///
 /// ```
-/// use dbt_asdl::{Sexpr, StringList};
+/// use dbt_asdl::{ArenaStr, Sexpr, StringList};
 ///
-/// let slice = ["select", "from"];
+/// let slice = [ArenaStr::from_str("select"), ArenaStr::from_str("from")];
 /// let list = StringList::Arena(&slice);
 /// assert_eq!(list.len(), 2);
 /// assert_eq!(list.get(0), Some("select"));
@@ -148,8 +145,8 @@ pub type IdentList<'a> = &'a [Ustr];
 pub enum StringList<'a> {
     /// Borrowed slice of owned `Box<str>` elements from an owned tree.
     Owned(&'a [Box<str>]),
-    /// Borrowed slice of arena-allocated `&'a str` elements from an arena tree.
-    Arena(&'a [&'a str]),
+    /// Borrowed slice of [`ArenaStr`] elements from an arena tree.
+    Arena(&'a [ArenaStr<'a>]),
 }
 
 impl<'a> StringList<'a> {
@@ -170,7 +167,7 @@ impl<'a> StringList<'a> {
     pub fn get(self, i: usize) -> Option<&'a str> {
         match self {
             StringList::Owned(s) => s.get(i).map(|b| &**b),
-            StringList::Arena(s) => s.get(i).copied(),
+            StringList::Arena(s) => s.get(i).map(|s| s.as_str()),
         }
     }
 
