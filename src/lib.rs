@@ -411,6 +411,36 @@ module Edge {
             generate_cpp_flat_from_module(&module, "m.asdl", fnv1a64(b"")).expect("cpp codegen");
         assert!(cpp.contains("Empty = 1,"));
         assert!(!cpp.contains("as_empty"));
+        assert!(cpp.contains("bool is_empty() const noexcept {"));
+        assert!(!cpp.contains("struct Empty {"));
+    }
+
+    #[test]
+    fn generates_cpp_topologically_sorted_plain_products() {
+        let spec = r#"
+module Topo {
+  outer = (span loc, span? opt_loc, inner* items)
+  span = (code_location start, code_location end)
+  code_location = (int line, int col)
+  inner = (int* nums)
+}
+"#;
+        let module = parse_str(spec).unwrap();
+        let cpp =
+            generate_cpp_flat_from_module(&module, "topo.asdl", fnv1a64(b"")).expect("cpp codegen");
+
+        let pos_loc = cpp
+            .find("struct CodeLocation {")
+            .expect("CodeLocation defined");
+        let pos_span = cpp.find("struct Span {").expect("Span defined");
+        let pos_inner = cpp.find("struct Inner {").expect("Inner defined");
+        let pos_outer = cpp.find("struct Outer {").expect("Outer defined");
+
+        assert!(pos_loc < pos_span, "CodeLocation must precede Span");
+        assert!(pos_span < pos_outer, "Span must precede Outer");
+        assert!(pos_inner < pos_outer, "Inner must precede Outer");
+        assert!(cpp.contains("const Span* opt_loc;"));
+        assert!(cpp.contains("dbt_asdl::ArenaList<Inner> items;"));
     }
 
     #[test]

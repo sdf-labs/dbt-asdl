@@ -278,3 +278,205 @@ fn generated_schema_validates_and_roundtrips_via_tree_and_dialect() {
         .expect_err("owned tree must refuse into_raw so owned String is not leaked");
     assert!(refused.as_root::<arena::File<'_>>().is_some());
 }
+
+#[repr(C)]
+#[derive(Debug, Default, PartialEq, Eq)]
+struct CppTreeReport {
+    runtime_abi_version: u32,
+    abi_version: u32,
+    schema_hash: u64,
+    expr_count: u32,
+    span_count: u32,
+    note_count: u32,
+    ident_part_count: u32,
+    case_count: u32,
+    number_value: i32,
+    dt0_nullable: u8,
+    dt0_unsigned: u8,
+    dt0_width: u8,
+    dt1_nullable: u8,
+    span0_end_index: i64,
+    span1_end_index: i64,
+}
+
+#[repr(C)]
+#[derive(Debug, Default, PartialEq, Eq)]
+struct CppWalkSummary {
+    node_count: u32,
+    ident_part_count: u32,
+    number_sum: i64,
+    binary_op_count: u32,
+    cast_count: u32,
+    when_then_count: u32,
+    note_count: u32,
+    location_index_sum: i64,
+    cast_flag_sum: i64,
+    cast_op_count: u32,
+}
+
+#[repr(C)]
+#[derive(Debug, Default, PartialEq, Eq)]
+struct CppLayoutMetrics {
+    code_location_size: usize,
+    span_size: usize,
+    data_type_int_size: usize,
+    data_type_bool_size: usize,
+    data_type_size: usize,
+    literal_number_size: usize,
+    literal_string_size: usize,
+    literal_null_size: usize,
+    literal_size: usize,
+    when_then_size: usize,
+    expr_identifier_size: usize,
+    expr_literal_size: usize,
+    expr_binary_op_size: usize,
+    expr_case_size: usize,
+    expr_cast_size: usize,
+    expr_size: usize,
+    file_size: usize,
+    cast_notes_off: usize,
+    cast_flags_off: usize,
+    cast_ops_off: usize,
+    file_spans_off: usize,
+}
+
+unsafe extern "C" {
+    fn cpp_fill_layout_metrics(out: *mut CppLayoutMetrics);
+
+    fn cpp_inspect_mini_sql_tree(
+        raw: *mut dbt_asdl::FlatTree,
+        out: *mut CppTreeReport,
+        sexpr_buf: *mut u8,
+        sexpr_cap: usize,
+        sexpr_len: *mut usize,
+    ) -> i32;
+
+    fn cpp_walk_and_summarize(
+        raw: *mut dbt_asdl::FlatTree,
+        out: *mut CppWalkSummary,
+        sexpr_buf: *mut u8,
+        sexpr_cap: usize,
+        sexpr_len: *mut usize,
+    ) -> i32;
+
+    fn cpp_inspect_expr_root(raw: *mut dbt_asdl::FlatTree) -> i32;
+
+    fn cpp_test_abi_and_primitives() -> i32;
+}
+
+#[test]
+fn cpp_layouts_match_rust_exactly() {
+    use std::mem::{offset_of, size_of};
+
+    let mut cpp = CppLayoutMetrics::default();
+    unsafe { cpp_fill_layout_metrics(&mut cpp) };
+
+    assert_eq!(cpp.code_location_size, size_of::<CodeLocation>());
+    assert_eq!(cpp.span_size, size_of::<Span>());
+    assert_eq!(cpp.data_type_int_size, size_of::<arena::data_type::Int>());
+    assert_eq!(cpp.data_type_bool_size, size_of::<arena::data_type::Bool>());
+    assert_eq!(cpp.data_type_size, size_of::<arena::DataType<'static>>());
+    assert_eq!(cpp.literal_number_size, size_of::<arena::literal::Number<'static>>());
+    assert_eq!(cpp.literal_string_size, size_of::<arena::literal::String<'static>>());
+    assert_eq!(cpp.literal_null_size, size_of::<arena::literal::Null>());
+    assert_eq!(cpp.literal_size, size_of::<arena::Literal<'static>>());
+    assert_eq!(cpp.when_then_size, size_of::<arena::WhenThen<'static>>());
+    assert_eq!(cpp.expr_identifier_size, size_of::<arena::expr::Identifier<'static>>());
+    assert_eq!(cpp.expr_literal_size, size_of::<arena::expr::Literal<'static>>());
+    assert_eq!(cpp.expr_binary_op_size, size_of::<arena::expr::BinaryOp<'static>>());
+    assert_eq!(cpp.expr_case_size, size_of::<arena::expr::Case<'static>>());
+    assert_eq!(cpp.expr_cast_size, size_of::<arena::expr::Cast<'static>>());
+    assert_eq!(cpp.expr_size, size_of::<arena::Expr<'static>>());
+    assert_eq!(cpp.file_size, size_of::<arena::File<'static>>());
+    assert_eq!(cpp.cast_notes_off, offset_of!(arena::expr::Cast<'static>, notes));
+    assert_eq!(cpp.cast_flags_off, offset_of!(arena::expr::Cast<'static>, flags));
+    assert_eq!(cpp.cast_ops_off, offset_of!(arena::expr::Cast<'static>, ops));
+    assert_eq!(cpp.file_spans_off, offset_of!(arena::File<'static>, spans));
+}
+
+#[test]
+fn cpp_shim_inspects_and_walks_v3_arena_tree() {
+    let sql = "db SELECT 1";
+
+    let tree = Tree::try_build::<arena::File<'_>, String>(sql, parse_mini)
+        .expect("Tree::try_build succeeds");
+    let expected_sexpr = tree.to_sexpr();
+    let raw = tree.into_raw().expect("borrowed tree converts to raw");
+
+    let mut report = CppTreeReport::default();
+    let mut sexpr_buf = vec![0u8; 4096];
+    let mut sexpr_len = 0usize;
+    let rc = unsafe {
+        cpp_inspect_mini_sql_tree(
+            raw,
+            &mut report,
+            sexpr_buf.as_mut_ptr(),
+            sexpr_buf.len(),
+            &mut sexpr_len,
+        )
+    };
+    assert_eq!(rc, 0, "cpp_inspect_mini_sql_tree failed with code {rc}");
+    assert_eq!(
+        report,
+        CppTreeReport {
+            runtime_abi_version: RUNTIME_ABI_VERSION,
+            abi_version: gen_flat::ABI_VERSION,
+            schema_hash: gen_flat::SCHEMA_HASH,
+            expr_count: 2,
+            span_count: 2,
+            note_count: 2,
+            ident_part_count: 3,
+            case_count: 2,
+            number_value: 42,
+            dt0_nullable: 1,
+            dt0_unsigned: 0,
+            dt0_width: 64,
+            dt1_nullable: 0,
+            span0_end_index: 65,
+            span1_end_index: 80,
+        }
+    );
+    assert_eq!(
+        std::str::from_utf8(&sexpr_buf[..sexpr_len]).expect("valid UTF-8"),
+        expected_sexpr
+    );
+
+    let walk_tree = Tree::try_build::<arena::File<'_>, String>(sql, parse_mini)
+        .expect("Tree::try_build succeeds");
+    let walk_raw = walk_tree.into_raw().expect("borrowed tree converts to raw");
+    let mut summary = CppWalkSummary::default();
+    let mut walk_sexpr_len = 0usize;
+    let rc = unsafe {
+        cpp_walk_and_summarize(
+            walk_raw,
+            &mut summary,
+            sexpr_buf.as_mut_ptr(),
+            sexpr_buf.len(),
+            &mut walk_sexpr_len,
+        )
+    };
+    assert_eq!(rc, 0, "cpp_walk_and_summarize failed with code {rc}");
+    assert_eq!(summary.ident_part_count, 12);
+    assert_eq!(summary.number_sum, 84);
+    assert_eq!(summary.binary_op_count, 1);
+    assert_eq!(summary.cast_count, 2);
+    assert_eq!(summary.when_then_count, 2);
+    assert_eq!(summary.note_count, 2);
+    assert_eq!(summary.cast_flag_sum, 100);
+    assert_eq!(summary.cast_op_count, 2);
+    assert!(summary.node_count > 20);
+    assert_eq!(
+        std::str::from_utf8(&sexpr_buf[..walk_sexpr_len]).expect("valid UTF-8"),
+        expected_sexpr
+    );
+
+    let expr_tree = Tree::build::<arena::Expr<'_>>(sql, |arena, _src| {
+        arena::Expr::case(arena, span_at(0, 10), None, arena_list![], None)
+    });
+    let expr_raw = expr_tree
+        .into_raw()
+        .expect("borrowed expr tree converts to raw");
+    assert_eq!(unsafe { cpp_inspect_expr_root(expr_raw) }, 0);
+
+    assert_eq!(unsafe { cpp_test_abi_and_primitives() }, 0);
+}

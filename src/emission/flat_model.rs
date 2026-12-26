@@ -192,9 +192,11 @@ pub(crate) struct CppFlatFileContext {
     pub(crate) namespace: String,
     pub(crate) abi_version: u32,
     pub(crate) schema_hash: u64,
-    pub(crate) ref_types: Vec<String>,
+    pub(crate) type_constants: Vec<FlatTypeConstModel>,
+    pub(crate) forward_decls: Vec<String>,
     pub(crate) enums: Vec<CppEnumModel>,
-    pub(crate) records: Vec<CppRecordItemModel>,
+    pub(crate) plain_products: Vec<CppProductModel>,
+    pub(crate) linked_items: Vec<CppLinkedItemModel>,
     pub(crate) sum_views: Vec<CppSumViewModel>,
     pub(crate) projections: Vec<CppProjectionModel>,
 }
@@ -215,22 +217,39 @@ pub(crate) enum CppEnumModel {
 }
 
 #[derive(Debug, Serialize)]
+pub(crate) struct CppProductModel {
+    pub(crate) cpp_name: String,
+    pub(crate) fields: Vec<CppFieldModel>,
+}
+
+#[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub(crate) enum CppRecordItemModel {
+pub(crate) enum CppLinkedItemModel {
     Product {
         cpp_name: String,
         fields: Vec<CppFieldModel>,
     },
     CompoundSum {
+        cpp_name: String,
         namespace: String,
         ctors: Vec<CppCtorRecordModel>,
+        arms: Vec<CppSumArmModel>,
     },
 }
 
 #[derive(Debug, Serialize)]
 pub(crate) struct CppCtorRecordModel {
     pub(crate) cpp_name: String,
+    pub(crate) union_field: String,
     pub(crate) fields: Vec<CppFieldModel>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct CppSumArmModel {
+    pub(crate) cpp_name: String,
+    pub(crate) snake_name: String,
+    pub(crate) union_field: String,
+    pub(crate) has_record: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -244,18 +263,20 @@ pub(crate) struct CppSumViewModel {
     pub(crate) name: String,
     pub(crate) cpp_name: String,
     pub(crate) namespace: String,
-    pub(crate) ctors: Vec<CppViewCtorModel>,
-}
-
-#[derive(Debug, Serialize)]
-pub(crate) struct CppViewCtorModel {
-    pub(crate) cpp_name: String,
-    pub(crate) snake_name: String,
+    pub(crate) arms: Vec<CppSumArmModel>,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum CppProjectionModel {
-    Product { name: String, cpp_name: String },
-    CompoundSum { name: String, cpp_name: String },
+    Product {
+        name: String,
+        cpp_name: String,
+        upper_name: String,
+    },
+    CompoundSum {
+        name: String,
+        cpp_name: String,
+        upper_name: String,
+    },
 }

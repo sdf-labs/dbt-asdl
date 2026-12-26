@@ -10,28 +10,19 @@ namespace {{ namespace }} {
 inline constexpr uint32_t ABI_VERSION = {{ abi_version }};
 inline constexpr uint64_t SCHEMA_HASH = {{ schema_hash | hex64 }}ULL;
 
-// Typed node references for products and compound sums.
-{% for r in ref_types %}
-
-struct {{ r }}Ref {
-    uint32_t value;
-
-    static const {{ r }}Ref NONE;
-
-    constexpr bool is_none() const noexcept { return value == dbt_asdl::NONE_U32; }
-
-    constexpr bool operator==(const {{ r }}Ref& other) const noexcept {
-        return value == other.value;
-    }
-    constexpr bool operator!=(const {{ r }}Ref& other) const noexcept {
-        return value != other.value;
-    }
-    constexpr bool operator==(uint32_t raw) const noexcept { return value == raw; }
-    constexpr bool operator!=(uint32_t raw) const noexcept { return value != raw; }
-};
-
-inline constexpr {{ r }}Ref {{ r }}Ref::NONE{dbt_asdl::NONE_U32};
+namespace ty {
+{% for tc in type_constants %}
+inline constexpr uint16_t {{ tc.upper_name }} = {{ tc.index }};
 {% endfor %}
+} // namespace ty
+{% if forward_decls %}
+
+// Forward declarations for product and compound sum types.
+{% for fwd in forward_decls %}
+struct {{ fwd }};
+{% endfor %}
+{% endif %}
+{% if enums %}
 
 // Simple sum enums and compound sum constructor tags.
 {% for e in enums %}
@@ -68,19 +59,33 @@ constexpr std::optional<{{ e.cpp_name }}Tag> {{ e.name }}_tag_from_u16(uint16_t 
 }
 {% endif %}
 {% endfor %}
+{% endif %}
+{% if plain_products %}
 
-// C-compatible record structs for products and constructor payloads.
-{% for rec in records %}
+// Plain product structs in topological order (embedded by value).
+{% for prod in plain_products %}
 
-{% if rec.kind == "product" %}
-struct {{ rec.cpp_name }} {
-    {% for f in rec.fields %}
+struct {{ prod.cpp_name }} {
+    {% for f in prod.fields %}
     {{ f.ty }} {{ f.cpp_name }};
     {% endfor %}
 };
-{% elif rec.kind == "compound_sum" %}
-namespace {{ rec.namespace }} {
-{% for ctor in rec.ctors %}
+{% endfor %}
+{% endif %}
+{% if linked_items %}
+
+// Pointer-linked product structs, compound sum payloads, and tagged sum structs.
+{% for item in linked_items %}
+
+{% if item.kind == "product" %}
+struct {{ item.cpp_name }} {
+    {% for f in item.fields %}
+    {{ f.ty }} {{ f.cpp_name }};
+    {% endfor %}
+};
+{% elif item.kind == "compound_sum" %}
+namespace {{ item.namespace }} {
+{% for ctor in item.ctors %}
 
 struct {{ ctor.cpp_name }} {
     {% for f in ctor.fields %}
@@ -89,11 +94,40 @@ struct {{ ctor.cpp_name }} {
 };
 {% endfor %}
 
-} // namespace {{ rec.namespace }}
+} // namespace {{ item.namespace }}
+
+struct {{ item.cpp_name }} {
+    {{ item.cpp_name }}Tag tag;
+    union {
+        {% for ctor in item.ctors %}
+        const {{ item.namespace }}::{{ ctor.cpp_name }}* {{ ctor.union_field }};
+        {% endfor %}
+    } payload;
+    {% for arm in item.arms %}
+
+    {% if arm.has_record %}
+    const {{ item.namespace }}::{{ arm.cpp_name }}* as_{{ arm.snake_name }}() const noexcept {
+        return tag == {{ item.cpp_name }}Tag::{{ arm.cpp_name }} ? payload.{{ arm.union_field }} : nullptr;
+    }
+    {% else %}
+    bool is_{{ arm.snake_name }}() const noexcept {
+        return tag == {{ item.cpp_name }}Tag::{{ arm.cpp_name }};
+    }
+    {% endif %}
+    {% endfor %}
+};
+
+static_assert(
+    sizeof({{ item.cpp_name }}) == 2 * sizeof(void*) &&
+    alignof({{ item.cpp_name }}) == alignof(void*) &&
+    offsetof({{ item.cpp_name }}, payload) == sizeof(void*)
+);
 {% endif %}
 {% endfor %}
+{% endif %}
+{% if sum_views or projections %}
 
-// Typed views and projections over dbt_asdl::Node and dbt_asdl::TreeView.
+// Skew-tolerant Node views and fast-path TreeView projections.
 {% for v in sum_views %}
 
 class {{ v.cpp_name }}View {
@@ -103,22 +137,26 @@ public:
     constexpr dbt_asdl::Node node() const noexcept { return node_; }
 
     std::optional<{{ v.cpp_name }}Tag> tag() const noexcept {
-        auto tree = node_.tree();
-        auto ty = tree.type_by_name("{{ v.name }}");
-        if (!ty) {
+        if (node_.tree().type_by_name("{{ v.name }}") != node_.type_index()) {
             return std::nullopt;
         }
-        auto raw_tag = tree.sum_tag(*ty, node_.index());
+        auto raw_tag = node_.sum_tag();
         if (!raw_tag) {
             return std::nullopt;
         }
         return {{ v.name }}_tag_from_u16(*raw_tag);
     }
-    {% for ctor in v.ctors %}
+    {% for arm in v.arms %}
 
-    const {{ v.namespace }}::{{ ctor.cpp_name }}* as_{{ ctor.snake_name }}() const noexcept {
-        return node_.as_payload<{{ v.namespace }}::{{ ctor.cpp_name }}>("{{ v.name }}", static_cast<uint16_t>({{ v.cpp_name }}Tag::{{ ctor.cpp_name }}));
+    {% if arm.has_record %}
+    const {{ v.namespace }}::{{ arm.cpp_name }}* as_{{ arm.snake_name }}() const noexcept {
+        return node_.as_payload<{{ v.namespace }}::{{ arm.cpp_name }}>("{{ v.name }}", static_cast<uint16_t>({{ v.cpp_name }}Tag::{{ arm.cpp_name }}));
     }
+    {% else %}
+    bool is_{{ arm.snake_name }}() const noexcept {
+        return tag() == {{ v.cpp_name }}Tag::{{ arm.cpp_name }};
+    }
+    {% endif %}
     {% endfor %}
 
 private:
@@ -132,15 +170,8 @@ inline const {{ p.cpp_name }}* as_{{ p.name }}(dbt_asdl::Node node) noexcept {
     return node.as_product<{{ p.cpp_name }}>("{{ p.name }}");
 }
 
-inline const {{ p.cpp_name }}* as_{{ p.name }}(dbt_asdl::TreeView tree, {{ p.cpp_name }}Ref ref) noexcept {
-    if (ref.is_none()) {
-        return nullptr;
-    }
-    auto ty = tree.type_by_name("{{ p.name }}");
-    if (!ty) {
-        return nullptr;
-    }
-    return tree.product<{{ p.cpp_name }}>(*ty, ref.value);
+inline const {{ p.cpp_name }}* as_{{ p.name }}(dbt_asdl::TreeView tree) noexcept {
+    return tree.as_root<{{ p.cpp_name }}>(ABI_VERSION, SCHEMA_HASH, ty::{{ p.upper_name }});
 }
 {% elif p.kind == "compound_sum" %}
 inline std::optional<{{ p.cpp_name }}View> as_{{ p.name }}(dbt_asdl::Node node) noexcept {
@@ -150,18 +181,12 @@ inline std::optional<{{ p.cpp_name }}View> as_{{ p.name }}(dbt_asdl::Node node) 
     return {{ p.cpp_name }}View(node);
 }
 
-inline std::optional<{{ p.cpp_name }}View> as_{{ p.name }}(dbt_asdl::TreeView tree, {{ p.cpp_name }}Ref ref) noexcept {
-    if (ref.is_none()) {
-        return std::nullopt;
-    }
-    auto ty = tree.type_by_name("{{ p.name }}");
-    if (!ty || !tree.sum_tag(*ty, ref.value)) {
-        return std::nullopt;
-    }
-    return {{ p.cpp_name }}View(dbt_asdl::Node(tree.raw(), *ty, ref.value));
+inline const {{ p.cpp_name }}* as_{{ p.name }}(dbt_asdl::TreeView tree) noexcept {
+    return tree.as_root<{{ p.cpp_name }}>(ABI_VERSION, SCHEMA_HASH, ty::{{ p.upper_name }});
 }
 {% endif %}
 {% endfor %}
+{% endif %}
 
 } // namespace {{ namespace }}
 

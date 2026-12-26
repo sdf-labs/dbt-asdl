@@ -474,9 +474,8 @@ pub(crate) fn generate_cpp_flat_from_module(
 /// Generates the C++17 flat AST header from an ASDL file.
 ///
 /// The generator reads the ASDL specification at `src` and writes the C++17
-/// header to `dst`. The header defines node reference structs, enum tags,
-/// record structs, and typed view projections for all types in the
-/// specification.
+/// header to `dst`. The header defines enum tags, C-compatible product and
+/// sum structs, skew-tolerant node views, and fast-path root projections.
 ///
 /// # Errors
 ///
