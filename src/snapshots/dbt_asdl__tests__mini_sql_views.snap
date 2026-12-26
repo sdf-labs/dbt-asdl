@@ -10,17 +10,17 @@ use crate::{arena, owned};
 impl CodeLocation {
     /// The `lineno` field.
     pub fn lineno(&self) -> Option<i32> {
-        self.lineno
+        self.lineno.get()
     }
 
     /// The `col_offset` field.
     pub fn col_offset(&self) -> Option<i32> {
-        self.col_offset
+        self.col_offset.get()
     }
 
     /// The `index` field.
     pub fn index(&self) -> Option<i64> {
-        self.index
+        self.index.get()
     }
 }
 
@@ -181,7 +181,7 @@ impl<'a> DataTypeIntView<'a> {
     pub fn unsigned(self) -> Option<bool> {
         match self.node {
             DataTypeRef::Owned(owned::DataType::Int(p)) => p.unsigned,
-            DataTypeRef::Arena(arena::DataType::Int(p)) => p.unsigned,
+            DataTypeRef::Arena(arena::DataType::Int(p)) => p.unsigned.get(),
             _ => unreachable!("view checked the variant at construction"),
         }
     }
@@ -190,7 +190,7 @@ impl<'a> DataTypeIntView<'a> {
     pub fn width(self) -> Option<u8> {
         match self.node {
             DataTypeRef::Owned(owned::DataType::Int(p)) => p.width,
-            DataTypeRef::Arena(arena::DataType::Int(p)) => p.width,
+            DataTypeRef::Arena(arena::DataType::Int(p)) => p.width.get(),
             _ => unreachable!("view checked the variant at construction"),
         }
     }
@@ -367,7 +367,7 @@ impl<'a> LiteralNumberView<'a> {
     pub fn text(self) -> &'a str {
         match self.node {
             LiteralRef::Owned(owned::Literal::Number(p)) => &p.text,
-            LiteralRef::Arena(arena::Literal::Number(p)) => p.text,
+            LiteralRef::Arena(arena::Literal::Number(p)) => p.text.as_str(),
             _ => unreachable!("view checked the variant at construction"),
         }
     }
@@ -398,7 +398,7 @@ impl<'a> LiteralStringView<'a> {
     pub fn value(self) -> &'a str {
         match self.node {
             LiteralRef::Owned(owned::Literal::String(p)) => &p.value,
-            LiteralRef::Arena(arena::Literal::String(p)) => p.value,
+            LiteralRef::Arena(arena::Literal::String(p)) => p.value.as_str(),
             _ => unreachable!("view checked the variant at construction"),
         }
     }
@@ -467,7 +467,7 @@ impl<'a> WhenThenRef<'a> {
     pub fn op(self) -> Option<BinOp> {
         match self {
             WhenThenRef::Owned(n) => n.op,
-            WhenThenRef::Arena(n) => n.op,
+            WhenThenRef::Arena(n) => n.op.get(),
         }
     }
 }
@@ -713,10 +713,10 @@ impl<'a> ExprIdentifierView<'a> {
     }
 
     /// The `parts` field.
-    pub fn parts(self) -> dbt_asdl::IdentList<'a> {
+    pub fn parts(self) -> dbt_asdl::StringList<'a> {
         match self.node {
-            ExprRef::Owned(owned::Expr::Identifier(p)) => &p.parts,
-            ExprRef::Arena(arena::Expr::Identifier(p)) => &p.parts,
+            ExprRef::Owned(owned::Expr::Identifier(p)) => dbt_asdl::StringList::Owned(&p.parts),
+            ExprRef::Arena(arena::Expr::Identifier(p)) => dbt_asdl::StringList::Arena(&p.parts),
             _ => unreachable!("view checked the variant at construction"),
         }
     }

@@ -108,7 +108,7 @@ impl{{ item.tp }} {{ item.rust_name }}{{ item.tp }} {
     {% endif %}
     /// The `{{ f.name }}` field.
     pub fn {{ f.rust_name }}(&self) -> {{ f.ret_ty }} {
-        self.{{ f.rust_name }}
+        {{ f.expr }}
     }
     {% endfor %}
 }

@@ -10,13 +10,13 @@ pub use crate::shared::{CodeLocation, Span, BinOp};
 pub type DataTypeRef<'a> = &'a DataType;
 
 /// The `data_type` variant payloads: one struct per constructor,
-/// each held indirectly so the enum stays one word.
+/// each held behind a pointer so the enum stays compact.
 pub mod data_type {
     #[allow(unused_imports)]
     use super::*;
 
     /// `DataType::Int`.
-    #[derive(Clone, Debug, Eq)]
+    #[derive(Clone, Debug, Eq, Default)]
     pub struct Int {
         pub span: super::Span,
         pub nullable: bool,
@@ -31,7 +31,7 @@ pub mod data_type {
     }
 
     /// `DataType::Bool`.
-    #[derive(Clone, Debug, Eq)]
+    #[derive(Clone, Debug, Eq, Default)]
     pub struct Bool {
         pub span: super::Span,
         pub nullable: bool,
@@ -124,11 +124,51 @@ impl data_type::Bool {
     }
 }
 
+impl data_type::Int {
+    /// Deep-convert this payload into the arena tree.
+    pub fn to_arena(
+        &self,
+        _arena: &dbt_asdl::Arena,
+    ) -> crate::arena::data_type::Int {
+        crate::arena::data_type::Int {
+            span: self.span,
+            nullable: self.nullable,
+            unsigned: dbt_asdl::OptBool::from(self.unsigned),
+            width: dbt_asdl::OptByte::from(self.width),
+        }
+    }
+}
+
+impl data_type::Bool {
+    /// Deep-convert this payload into the arena tree.
+    pub fn to_arena(
+        &self,
+        _arena: &dbt_asdl::Arena,
+    ) -> crate::arena::data_type::Bool {
+        crate::arena::data_type::Bool {
+            span: self.span,
+            nullable: self.nullable,
+        }
+    }
+}
+
+impl DataType {
+    /// Deep-convert this node into the arena tree.
+    pub fn to_arena<'a>(&self, arena: &'a dbt_asdl::Arena) -> crate::arena::DataTypeRef<'a> {
+        match self {
+            Self::Int(p) =>
+                arena.alloc(crate::arena::DataType::Int(arena.alloc(p.to_arena(arena)))),
+            Self::Bool(p) =>
+                arena.alloc(crate::arena::DataType::Bool(arena.alloc(p.to_arena(arena)))),
+        }
+    }
+}
+
 /// A reference to an owned `literal` node.
 pub type LiteralRef<'a> = &'a Literal;
 
 /// The `literal` variant payloads: one struct per constructor,
-/// each held indirectly so the enum stays one word.
+/// each held behind a pointer so the enum stays compact.
 pub mod literal {
     #[allow(unused_imports)]
     use super::*;
@@ -160,7 +200,7 @@ pub mod literal {
     }
 
     /// `Literal::Null`.
-    #[derive(Clone, Debug, Eq)]
+    #[derive(Clone, Debug, Eq, Default)]
     pub struct Null {
         pub span: super::Span,
     }
@@ -228,6 +268,58 @@ impl literal::Null {
     }
 }
 
+impl literal::Number {
+    /// Deep-convert this payload into the arena tree.
+    pub fn to_arena<'a>(
+        &self,
+        arena: &'a dbt_asdl::Arena,
+    ) -> crate::arena::literal::Number<'a> {
+        crate::arena::literal::Number {
+            span: self.span,
+            text: arena.alloc_str(&self.text),
+        }
+    }
+}
+
+impl literal::String {
+    /// Deep-convert this payload into the arena tree.
+    pub fn to_arena<'a>(
+        &self,
+        arena: &'a dbt_asdl::Arena,
+    ) -> crate::arena::literal::String<'a> {
+        crate::arena::literal::String {
+            span: self.span,
+            value: arena.alloc_str(&self.value),
+        }
+    }
+}
+
+impl literal::Null {
+    /// Deep-convert this payload into the arena tree.
+    pub fn to_arena(
+        &self,
+        _arena: &dbt_asdl::Arena,
+    ) -> crate::arena::literal::Null {
+        crate::arena::literal::Null {
+            span: self.span,
+        }
+    }
+}
+
+impl Literal {
+    /// Deep-convert this node into the arena tree.
+    pub fn to_arena<'a>(&self, arena: &'a dbt_asdl::Arena) -> crate::arena::LiteralRef<'a> {
+        match self {
+            Self::Number(p) =>
+                arena.alloc(crate::arena::Literal::Number(arena.alloc(p.to_arena(arena)))),
+            Self::String(p) =>
+                arena.alloc(crate::arena::Literal::String(arena.alloc(p.to_arena(arena)))),
+            Self::Null(p) =>
+                arena.alloc(crate::arena::Literal::Null(arena.alloc(p.to_arena(arena)))),
+        }
+    }
+}
+
 /// A reference to an owned `when_then` node.
 pub type WhenThenRef<'a> = &'a WhenThen;
 
@@ -238,20 +330,34 @@ pub struct WhenThen {
     pub op: Option<BinOp>,
 }
 
+impl WhenThen {
+    /// Deep-convert this node into the arena tree.
+    pub fn to_arena<'a>(
+        &self,
+        arena: &'a dbt_asdl::Arena,
+    ) -> crate::arena::WhenThenRef<'a> {
+        arena.alloc(crate::arena::WhenThen {
+            when: self.when.to_arena(arena),
+            then: self.then.to_arena(arena),
+            op: dbt_asdl::OptEnum::from(self.op),
+        })
+    }
+}
+
 /// A reference to an owned `expr` node.
 pub type ExprRef<'a> = &'a Expr;
 
 /// The `expr` variant payloads: one struct per constructor,
-/// each held indirectly so the enum stays one word.
+/// each held behind a pointer so the enum stays compact.
 pub mod expr {
     #[allow(unused_imports)]
     use super::*;
 
     /// `Expr::Identifier`.
-    #[derive(Clone, Debug, Eq)]
+    #[derive(Clone, Debug, Eq, Default)]
     pub struct Identifier {
         pub span: super::Span,
-        pub parts: Vec<dbt_asdl::Identifier>,
+        pub parts: Vec<Box<str>>,
     }
 
     impl PartialEq for Identifier {
@@ -289,7 +395,7 @@ pub mod expr {
     }
 
     /// `Expr::Case`.
-    #[derive(Clone, Debug, Eq)]
+    #[derive(Clone, Debug, Eq, Default)]
     pub struct Case {
         pub span: super::Span,
         pub operand: Option<Box<super::Expr>>,
@@ -403,11 +509,115 @@ impl expr::Cast {
     }
 }
 
+impl expr::Identifier {
+    /// Deep-convert this payload into the arena tree.
+    pub fn to_arena<'a>(
+        &self,
+        arena: &'a dbt_asdl::Arena,
+    ) -> crate::arena::expr::Identifier<'a> {
+        crate::arena::expr::Identifier {
+            span: self.span,
+            parts: dbt_asdl::ArenaList::from_iter_in(self.parts.iter().map(|s| arena.alloc_str(s)), arena),
+        }
+    }
+}
+
+impl expr::Literal {
+    /// Deep-convert this payload into the arena tree.
+    pub fn to_arena<'a>(
+        &self,
+        arena: &'a dbt_asdl::Arena,
+    ) -> crate::arena::expr::Literal<'a> {
+        crate::arena::expr::Literal {
+            span: self.span,
+            value: self.value.to_arena(arena),
+        }
+    }
+}
+
+impl expr::BinaryOp {
+    /// Deep-convert this payload into the arena tree.
+    pub fn to_arena<'a>(
+        &self,
+        arena: &'a dbt_asdl::Arena,
+    ) -> crate::arena::expr::BinaryOp<'a> {
+        crate::arena::expr::BinaryOp {
+            span: self.span,
+            left: self.left.to_arena(arena),
+            op: self.op,
+            right: self.right.to_arena(arena),
+        }
+    }
+}
+
+impl expr::Case {
+    /// Deep-convert this payload into the arena tree.
+    pub fn to_arena<'a>(
+        &self,
+        arena: &'a dbt_asdl::Arena,
+    ) -> crate::arena::expr::Case<'a> {
+        crate::arena::expr::Case {
+            span: self.span,
+            operand: self.operand.as_deref().map(|x| x.to_arena(arena)),
+            cases: dbt_asdl::ArenaList::from_iter_in(self.cases.iter().map(|x| x.to_arena(arena)), arena),
+            r#else: self.r#else.as_deref().map(|x| x.to_arena(arena)),
+        }
+    }
+}
+
+impl expr::Cast {
+    /// Deep-convert this payload into the arena tree.
+    pub fn to_arena<'a>(
+        &self,
+        arena: &'a dbt_asdl::Arena,
+    ) -> crate::arena::expr::Cast<'a> {
+        crate::arena::expr::Cast {
+            span: self.span,
+            e: self.e.to_arena(arena),
+            to: self.to.to_arena(arena),
+            notes: dbt_asdl::ArenaList::from_iter_in(self.notes.iter().map(|s| arena.alloc_str(s)), arena),
+            flags: dbt_asdl::ArenaList::from_slice_in(&self.flags, arena),
+            ops: dbt_asdl::ArenaList::from_slice_in(&self.ops, arena),
+        }
+    }
+}
+
+impl Expr {
+    /// Deep-convert this node into the arena tree.
+    pub fn to_arena<'a>(&self, arena: &'a dbt_asdl::Arena) -> crate::arena::ExprRef<'a> {
+        match self {
+            Self::Identifier(p) =>
+                arena.alloc(crate::arena::Expr::Identifier(arena.alloc(p.to_arena(arena)))),
+            Self::Literal(p) =>
+                arena.alloc(crate::arena::Expr::Literal(arena.alloc(p.to_arena(arena)))),
+            Self::BinaryOp(p) =>
+                arena.alloc(crate::arena::Expr::BinaryOp(arena.alloc(p.to_arena(arena)))),
+            Self::Case(p) =>
+                arena.alloc(crate::arena::Expr::Case(arena.alloc(p.to_arena(arena)))),
+            Self::Cast(p) =>
+                arena.alloc(crate::arena::Expr::Cast(arena.alloc(p.to_arena(arena)))),
+        }
+    }
+}
+
 /// A reference to an owned `file` node.
 pub type FileRef<'a> = &'a File;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct File {
     pub exprs: Vec<Expr>,
     pub spans: Vec<Span>,
+}
+
+impl File {
+    /// Deep-convert this node into the arena tree.
+    pub fn to_arena<'a>(
+        &self,
+        arena: &'a dbt_asdl::Arena,
+    ) -> crate::arena::FileRef<'a> {
+        arena.alloc(crate::arena::File {
+            exprs: dbt_asdl::ArenaList::from_iter_in(self.exprs.iter().map(|x| x.to_arena(arena)), arena),
+            spans: dbt_asdl::ArenaList::from_slice_in(&self.spans, arena),
+        })
+    }
 }

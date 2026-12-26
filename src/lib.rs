@@ -209,12 +209,55 @@ module Edge {
             CodegenError("s.A.node: field name reserved for view structs".to_string())
         );
 
-        let collision = parse_str("module M { ident_list = A }").unwrap();
+        let collision = parse_str("module M { string_list = A }").unwrap();
         assert_eq!(
             generate(&collision, "m.asdl").unwrap_err(),
             CodegenError(
-                "generated read-API name 'IdentList' collides with an existing name".to_string()
+                "generated read-API name 'StringList' collides with an existing name".to_string()
             )
+        );
+
+        let empty_prod = parse_str("module M { empty = () }").unwrap();
+        assert_eq!(
+            generate(&empty_prod, "m.asdl").unwrap_err(),
+            CodegenError("empty: product must have at least one field or attribute".to_string())
+        );
+
+        let ctor_to_owned = parse_str("module M { s = ToOwned(int x) }").unwrap();
+        assert_eq!(
+            generate(&ctor_to_owned, "m.asdl").unwrap_err(),
+            CodegenError(
+                "s.ToOwned: constructor method 'to_owned' collides with a generated method"
+                    .to_string()
+            )
+        );
+
+        let ctor_with_attr =
+            parse_str("module M { s = WithSpan(int x) attributes (int span) }").unwrap();
+        assert_eq!(
+            generate(&ctor_with_attr, "m.asdl").unwrap_err(),
+            CodegenError(
+                "s.WithSpan: constructor method 'with_span' collides with a generated method"
+                    .to_string()
+            )
+        );
+
+        let ctor_set_attr =
+            parse_str("module M { s = SetSpan(int x) attributes (int span) }").unwrap();
+        assert_eq!(
+            generate(&ctor_set_attr, "m.asdl").unwrap_err(),
+            CodegenError(
+                "s.SetSpan: constructor method 'set_span' collides with a generated method"
+                    .to_string()
+            )
+        );
+
+        let variants: Vec<String> = (0..256).map(|i| format!("V{i}")).collect();
+        let too_many_simple =
+            parse_str(&format!("module M {{ big = {} }}", variants.join(" | "))).unwrap();
+        assert_eq!(
+            generate(&too_many_simple, "m.asdl").unwrap_err(),
+            CodegenError("big: simple sum has 256 constructors (maximum is 255)".to_string())
         );
     }
 
@@ -348,16 +391,24 @@ module Edge {
         assert_eq!(crate::codegen::rust::uncamel("SelectItem"), "select_item");
         assert_eq!(crate::codegen::rust::rust_field("type"), "r#type");
         assert_eq!(crate::codegen::rust::rust_field("name"), "name");
-        assert_eq!(crate::codegen::rust::builtin_rust_type("string"), Some("&'a str"));
+        assert_eq!(
+            crate::codegen::rust::builtin_rust_type("string"),
+            Some("dbt_asdl::ArenaStr<'a>")
+        );
+        assert_eq!(
+            crate::codegen::rust::builtin_rust_type("identifier"),
+            Some("dbt_asdl::ArenaStr<'a>")
+        );
         assert!(crate::codegen::rust::is_scalar_builtin("bool"));
         assert!(!crate::codegen::rust::is_scalar_builtin("string"));
+        assert!(!crate::codegen::rust::is_scalar_builtin("identifier"));
     }
 
     #[test]
     fn generates_mixed_bare_and_payload_sum_arms() {
         let module = parse_str("module M { @stable expr = Lit(int value) | Empty }").unwrap();
         let trees = generate(&module, "m.asdl").expect("tree codegen succeeds");
-        assert!(trees.arena.contains("    Empty,\n"));
+        assert!(trees.arena.contains("    Empty = 1,\n"));
         assert!(
             trees
                 .arena
@@ -406,6 +457,7 @@ module M {
         let trees = generate(&module, "m.asdl").expect("tree codegen succeeds");
 
         let expected_shared = "\
+#[repr(C)]
 #[derive(Copy, Clone, Debug, Eq)]
 pub struct SharedMarker {
     pub span: Span,
@@ -419,9 +471,10 @@ impl PartialEq for SharedMarker {
         assert!(trees.shared.contains(expected_shared));
 
         let expected_arena = "\
+#[repr(C)]
 #[derive(Copy, Clone, Debug, Eq)]
 pub struct ArenaMarker<'a> {
-    pub span_source: &'a str,
+    pub span_source: dbt_asdl::ArenaStr<'a>,
 }
 
 impl<'a> PartialEq for ArenaMarker<'a> {
@@ -471,10 +524,24 @@ module M {
         let module = parse_str(include_str!("../tests/fixtures/embedded_seq.asdl")).unwrap();
         let trees = generate(&module, "embedded_seq.asdl").expect("tree codegen succeeds");
 
-        for name in ["Holder", "ByValue", "ByOption", "ByAttribute", "Outer"] {
-            let expected = format!("#[derive(Debug, PartialEq, Eq)]\npub struct {name}<'a> {{");
+        for name in ["Holder", "ByValue", "Outer"] {
+            let expected = format!(
+                "#[repr(C)]\n#[derive(Debug, PartialEq, Eq, Default)]\npub struct {name}<'a> {{"
+            );
             assert!(trees.arena.contains(&expected), "{name} must not derive Clone");
         }
+        assert!(
+            trees.arena.contains(
+                "#[repr(C)]\n#[derive(Debug, PartialEq, Eq)]\npub struct ByAttribute<'a> {"
+            ),
+            "ByAttribute must not derive Clone"
+        );
+        assert!(
+            trees.arena.contains(
+                "#[repr(C)]\n#[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]\npub struct ByOption<'a> {"
+            ),
+            "ByOption holds Option<HolderRef<'a>> and derives Copy + Clone"
+        );
     }
 
     #[test]

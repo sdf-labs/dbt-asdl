@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use crate::asdl::{self, Constructor, Field, Module, Type, TypeKind};
 
 const BUILTIN_RUST: &[(&str, &str)] = &[
-    ("identifier", "dbt_asdl::Identifier"),
-    ("string", "&'a str"),
+    ("identifier", "dbt_asdl::ArenaStr<'a>"),
+    ("string", "dbt_asdl::ArenaStr<'a>"),
     ("byte", "u8"),
     ("int", "i32"),
     ("long", "i64"),
@@ -17,6 +17,21 @@ const BUILTIN_RUST: &[(&str, &str)] = &[
 const OWNED_STRING: &str = "Box<str>";
 
 const SCALAR_BUILTINS: &[&str] = &["byte", "int", "long", "bool"];
+
+pub(crate) fn is_string_builtin(ty: &str) -> bool {
+    ty == "string" || ty == "identifier"
+}
+
+fn opt_builtin_rust(ty: &str) -> Option<&'static str> {
+    match ty {
+        "bool" => Some("dbt_asdl::OptBool"),
+        "byte" => Some("dbt_asdl::OptByte"),
+        "int" => Some("dbt_asdl::OptInt"),
+        "long" => Some("dbt_asdl::OptLong"),
+        "string" | "identifier" => Some("dbt_asdl::OptStr<'a>"),
+        _ => None,
+    }
+}
 
 const RUST_KEYWORDS: &[&str] = &[
     "as", "break", "const", "continue", "crate", "else", "enum", "extern", "false", "fn", "for",
@@ -186,8 +201,8 @@ fn builtin_rust(ty: &str) -> Option<&'static str> {
         .find_map(|&(k, v)| (k == ty).then_some(v))
 }
 
-/// Returns the Rust arena type name for a built-in ASDL primitive (for example `"&'a str"` for
-/// `"string"`), or `None` if `ty` is not a Rust-supported built-in.
+/// Returns the Rust arena type name for a built-in ASDL primitive (for example
+/// `"dbt_asdl::ArenaStr<'a>"` for `"string"`), or `None` if `ty` is not a Rust-supported built-in.
 pub fn builtin_rust_type(ty: &str) -> Option<&'static str> {
     builtin_rust(ty)
 }
@@ -294,7 +309,7 @@ fn compute_value_semantics(order: &[String], infos: &mut HashMap<String, TypeInf
             if f.seq {
                 return false;
             }
-            if builtin_rust(&f.ty).is_some() {
+            if f.opt || builtin_rust(&f.ty).is_some() {
                 return true;
             }
             is_copyable(&f.ty, infos, visiting)
@@ -314,7 +329,7 @@ fn compute_value_semantics(order: &[String], infos: &mut HashMap<String, TypeInf
         }
         visiting.insert(name.to_string());
         let res = all_fields(info).iter().all(|f| {
-            if f.seq || f.ty == "string" {
+            if f.seq || is_string_builtin(&f.ty) {
                 return false;
             }
             let Some(t) = infos.get(&f.ty) else {
@@ -322,6 +337,9 @@ fn compute_value_semantics(order: &[String], infos: &mut HashMap<String, TypeInf
             };
             if t.kind == InfoKind::SimpleSum {
                 return true;
+            }
+            if f.opt {
+                return false;
             }
             is_shared(&f.ty, infos, visiting)
         });
@@ -338,14 +356,14 @@ fn compute_value_semantics(order: &[String], infos: &mut HashMap<String, TypeInf
             return true;
         }
         for f in all_fields(info) {
-            if f.seq || f.ty == "string" {
+            if f.seq || is_string_builtin(&f.ty) {
                 return true;
             }
             // The recursion enters only plain products. A plain product cannot be part of a
             // cycle, so the recursion ends.
             if let Some(t) = infos.get(&f.ty)
                 && t.kind != InfoKind::SimpleSum
-                && (t.compound() || needs_arena(&f.ty, infos))
+                && (f.opt || t.compound() || needs_arena(&f.ty, infos))
             {
                 return true;
             }
@@ -356,7 +374,7 @@ fn compute_value_semantics(order: &[String], infos: &mut HashMap<String, TypeInf
     for name in order {
         if infos[name].kind == InfoKind::Product {
             let plain = is_plain(name, infos, &mut HashSet::new());
-            let copyable = is_copyable(name, infos, &mut HashSet::new());
+            let copyable = plain && is_copyable(name, infos, &mut HashSet::new());
             let shared = plain && is_shared(name, infos, &mut HashSet::new());
             let info = infos.get_mut(name).unwrap();
             info.plain = plain;
@@ -376,58 +394,90 @@ pub(crate) fn rust_type(
     qual: &str,
     backend: Backend,
 ) -> Result<String, CodegenError> {
-    let (base, linked, tp) = match infos.get(&field.ty) {
+    match infos.get(&field.ty) {
         None => {
-            let Some(mut base) = builtin_rust(&field.ty).map(str::to_string) else {
+            let Some(arena_base) = builtin_rust(&field.ty) else {
                 return Err(CodegenError(format!(
                     "unsupported field type '{}' (field '{}')",
                     field.ty,
                     field_name(field)
                 )));
             };
-            if backend == Backend::Owned && field.ty == "string" {
-                base = OWNED_STRING.to_string();
+            let owned_base = if is_string_builtin(&field.ty) {
+                OWNED_STRING
+            } else {
+                arena_base
+            };
+            if field.seq {
+                return Ok(match backend {
+                    Backend::Arena => format!("dbt_asdl::ArenaList<'a, {arena_base}>"),
+                    Backend::Owned => format!("Vec<{owned_base}>"),
+                });
             }
-            (base, false, "")
-        }
-        Some(info) if info.kind == InfoKind::SimpleSum || info.shared => {
-            (format!("{qual}{}", info.rust), false, "")
+            if field.opt {
+                return Ok(match backend {
+                    Backend::Arena => opt_builtin_rust(&field.ty).unwrap().to_string(),
+                    Backend::Owned => format!("Option<{owned_base}>"),
+                });
+            }
+            Ok(match backend {
+                Backend::Arena => arena_base.to_string(),
+                Backend::Owned => owned_base.to_string(),
+            })
         }
         Some(info) => {
-            let tp = if backend == Backend::Arena {
-                info.tp()
-            } else {
-                ""
-            };
-            (format!("{qual}{}", info.rust), info.compound(), tp)
-        }
-    };
-    let item = match backend {
-        Backend::Arena => {
-            if linked {
-                format!("{base}Ref<'a>")
-            } else {
-                format!("{base}{tp}")
+            let base = format!("{qual}{}", info.rust);
+            if field.seq {
+                return Ok(match backend {
+                    Backend::Arena => {
+                        let elem = if info.compound() {
+                            format!("{base}Ref<'a>")
+                        } else {
+                            format!("{base}{}", info.tp())
+                        };
+                        format!("dbt_asdl::ArenaList<'a, {elem}>")
+                    }
+                    Backend::Owned => format!("Vec<{base}>"),
+                });
             }
-        }
-        Backend::Owned => {
-            if linked {
-                format!("Box<{base}>")
-            } else {
-                base.clone()
+            if field.opt {
+                return Ok(match backend {
+                    Backend::Arena => {
+                        if info.kind == InfoKind::SimpleSum {
+                            format!("dbt_asdl::OptEnum<{base}>")
+                        } else if info.shared {
+                            format!("Option<&'a {base}>")
+                        } else {
+                            format!("Option<{base}Ref<'a>>")
+                        }
+                    }
+                    Backend::Owned => {
+                        if info.compound() {
+                            format!("Option<Box<{base}>>")
+                        } else {
+                            format!("Option<{base}>")
+                        }
+                    }
+                });
             }
+            Ok(match backend {
+                Backend::Arena => {
+                    if info.compound() {
+                        format!("{base}Ref<'a>")
+                    } else {
+                        format!("{base}{}", info.tp())
+                    }
+                }
+                Backend::Owned => {
+                    if info.compound() {
+                        format!("Box<{base}>")
+                    } else {
+                        base
+                    }
+                }
+            })
         }
-    };
-    if field.seq {
-        return Ok(match backend {
-            Backend::Arena => format!("Vec<'a, {item}>"),
-            Backend::Owned => format!("Vec<{}>", if linked { base } else { item }),
-        });
     }
-    if field.opt {
-        return Ok(format!("Option<{item}>"));
-    }
-    Ok(item)
 }
 
 fn validate_fields(where_ctx: &str, fields: &[Field]) -> Result<(), CodegenError> {
@@ -451,14 +501,62 @@ fn validate(mod_node: &Module) -> Result<(), CodegenError> {
     for dfn in &mod_node.dfns {
         match &dfn.value {
             TypeKind::Product(prod) => {
+                if prod.fields.is_empty() && prod.attributes.is_empty() {
+                    return Err(CodegenError(format!(
+                        "{}: product must have at least one field or attribute",
+                        dfn.name
+                    )));
+                }
                 validate_fields(&dfn.name, &prod.fields)?;
             }
             TypeKind::Sum(sum) => {
-                if !sum.attributes.is_empty() && sum.types.iter().all(|c| c.fields.is_empty()) {
+                let fieldless = sum.types.iter().all(|c| c.fields.is_empty());
+                if !sum.attributes.is_empty() && fieldless {
                     return Err(CodegenError(format!(
                         "{}: attributes on a field-less sum make no sense",
                         dfn.name
                     )));
+                }
+                if fieldless {
+                    if sum.types.len() > 255 {
+                        return Err(CodegenError(format!(
+                            "{}: simple sum has {} constructors (maximum is 255)",
+                            dfn.name,
+                            sum.types.len()
+                        )));
+                    }
+                } else {
+                    if sum.types.len() > u16::MAX as usize {
+                        return Err(CodegenError(format!(
+                            "{}: compound sum has {} constructors (maximum is {})",
+                            dfn.name,
+                            sum.types.len(),
+                            u16::MAX
+                        )));
+                    }
+                    let mut reserved: HashSet<String> = HashSet::new();
+                    reserved.insert("to_owned".to_string());
+                    for a in &sum.attributes {
+                        let aname = field_name(a);
+                        reserved.insert(format!("with_{aname}"));
+                        reserved.insert(format!("set_{aname}"));
+                    }
+                    let mut seen_ctors: HashSet<String> = HashSet::new();
+                    for c in &sum.types {
+                        let ctor_snake = uncamel(&camel(&c.name));
+                        if reserved.contains(&ctor_snake) {
+                            return Err(CodegenError(format!(
+                                "{}.{}: constructor method '{}' collides with a generated method",
+                                dfn.name, c.name, ctor_snake
+                            )));
+                        }
+                        if !seen_ctors.insert(ctor_snake.clone()) {
+                            return Err(CodegenError(format!(
+                                "{}.{}: constructor method '{}' collides with another constructor",
+                                dfn.name, c.name, ctor_snake
+                            )));
+                        }
+                    }
                 }
                 for c in &sum.types {
                     validate_fields(&format!("{}.{}", dfn.name, c.name), &c.fields)?;
@@ -510,7 +608,6 @@ fn validate_view_names(
         Ok(())
     };
 
-    claim("IdentList")?;
     claim("StringList")?;
     claim("StringListIter")?;
     for t in seq_list_types(mod_node, infos) {
@@ -586,7 +683,7 @@ pub(crate) fn generate(mod_node: &Module, input_name: &str) -> Result<GeneratedR
 /// into the parent directory of `dst`:
 ///
 /// - `<stem>.rs`: shared types (fieldless enums and plain copyable structs).
-/// - `<stem>_arena.rs`: the arena-allocated tree, which uses a `bumpalo` arena lifetime.
+/// - `<stem>_arena.rs`: the `#[repr(C)]` arena-allocated tree backed by [`Arena`](crate::Arena).
 /// - `<stem>_owned.rs`: the self-owned tree, which uses `Box` links and standard `Vec` containers.
 /// - `<stem>_views.rs`: the read-only view API over both tree representations.
 /// - `<stem>_sexpr.rs`: the [`Sexpr`](crate::Sexpr) implementations for the generated AST types.

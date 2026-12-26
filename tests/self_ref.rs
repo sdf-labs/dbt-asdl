@@ -1,7 +1,6 @@
 #![allow(missing_docs, dead_code)]
 
-use bumpalo::Bump;
-use dbt_asdl::Sexpr;
+use dbt_asdl::{Arena, Sexpr};
 
 mod shared {
     include!(concat!(env!("OUT_DIR"), "/self_ref.rs"));
@@ -15,6 +14,10 @@ pub mod arena {
     include!(concat!(env!("OUT_DIR"), "/self_ref_arena.rs"));
 }
 
+#[expect(
+    unconditional_recursion,
+    reason = "`ring` has a required self-reference, so a `ring` value has no end"
+)]
 pub mod owned {
     include!(concat!(env!("OUT_DIR"), "/self_ref_owned.rs"));
 }
@@ -36,54 +39,45 @@ pub use shared::*;
 
 #[test]
 fn self_referential_products_link_through_the_arena() {
-    let bump = Bump::new();
+    let arena = Arena::new();
 
-    let chain: &arena::Chain<'_> = bump.alloc(arena::Chain {
-        v: 1,
-        next: Some(bump.alloc(arena::Chain { v: 2, next: None })),
-    });
-    let root: &arena::Scope<'_> = bump.alloc(arena::Scope {
-        parent: None,
-        depth: 0,
-    });
-    let scope: &arena::Scope<'_> = bump.alloc(
-        arena::Scope {
-            parent: None,
-            depth: 1,
-        }
-        .with_parent(Some(root)),
+    let chain: arena::ChainRef<'_> =
+        arena::Chain::new(&arena, 1, Some(arena::Chain::new(&arena, 2, None)));
+    let root: arena::ScopeRef<'_> = arena::Scope::new(&arena, None, 0);
+    let scope_mut = arena::Scope::new(&arena, None, 1);
+    scope_mut.set_parent(Some(root));
+    let scope: arena::ScopeRef<'_> = scope_mut;
+    let colored: arena::ColoredRef<'_> = arena::Colored::new(
+        &arena,
+        Color::Red,
+        Some(arena::Colored::new(&arena, Color::Green, None)),
     );
-    let colored: &arena::Colored<'_> = bump.alloc(arena::Colored {
-        c: Color::Red,
-        next: Some(bump.alloc(arena::Colored {
-            c: Color::Green,
-            next: None,
-        })),
-    });
-    let trailing: &arena::Trailing<'_> = bump.alloc(arena::Trailing {
-        next: Some(bump.alloc(arena::Trailing {
-            next: None,
-            payload: Payload { x: 2 },
-        })),
-        payload: Payload { x: 1 },
-    });
-    let leading: &arena::Leading<'_> = bump.alloc(arena::Leading {
-        payload: Payload { x: 1 },
-        next: Some(bump.alloc(arena::Leading {
-            payload: Payload { x: 2 },
-            next: None,
-        })),
-    });
+    let trailing: arena::TrailingRef<'_> = arena::Trailing::new(
+        &arena,
+        Some(arena::Trailing::new(&arena, None, Payload::new(2))),
+        Payload::new(1),
+    );
+    let leading: arena::LeadingRef<'_> = arena::Leading::new(
+        &arena,
+        Payload::new(1),
+        Some(arena::Leading::new(&arena, Payload::new(2), None)),
+    );
+
+    let owned_chain = chain.to_owned();
+    let owned_scope = scope.to_owned();
+    let owned_colored = colored.to_owned();
+    let owned_trailing = trailing.to_owned();
+    let owned_leading = leading.to_owned();
 
     assert_eq!(
-        chain.to_owned(),
+        owned_chain,
         owned::Chain {
             v: 1,
             next: Some(Box::new(owned::Chain { v: 2, next: None })),
         }
     );
     assert_eq!(
-        scope.to_owned(),
+        owned_scope,
         owned::Scope {
             parent: Some(Box::new(owned::Scope {
                 parent: None,
@@ -93,7 +87,7 @@ fn self_referential_products_link_through_the_arena() {
         }
     );
     assert_eq!(
-        colored.to_owned(),
+        owned_colored,
         owned::Colored {
             c: Color::Red,
             next: Some(Box::new(owned::Colored {
@@ -103,7 +97,7 @@ fn self_referential_products_link_through_the_arena() {
         }
     );
     assert_eq!(
-        trailing.to_owned(),
+        owned_trailing,
         owned::Trailing {
             next: Some(Box::new(owned::Trailing {
                 next: None,
@@ -113,7 +107,7 @@ fn self_referential_products_link_through_the_arena() {
         }
     );
     assert_eq!(
-        leading.to_owned(),
+        owned_leading,
         owned::Leading {
             payload: Payload { x: 1 },
             next: Some(Box::new(owned::Leading {
@@ -122,6 +116,12 @@ fn self_referential_products_link_through_the_arena() {
             })),
         }
     );
+
+    assert_eq!(owned_chain.to_arena(&arena), chain);
+    assert_eq!(owned_scope.to_arena(&arena), scope);
+    assert_eq!(owned_colored.to_arena(&arena), colored);
+    assert_eq!(owned_trailing.to_arena(&arena), trailing);
+    assert_eq!(owned_leading.to_arena(&arena), leading);
 
     assert_eq!(ChainRef::from(chain).next().map(|n| n.v()), Some(2));
     assert_eq!(ScopeRef::from(scope).parent().map(|p| p.depth()), Some(0));
@@ -140,5 +140,5 @@ fn self_referential_products_link_through_the_arena() {
         leading.to_sexpr(),
         "(Leading (payload (Payload (x 1))) (next (Leading (payload (Payload (x 2))))))"
     );
-    assert_eq!(chain.to_owned().to_sexpr(), chain.to_sexpr());
+    assert_eq!(owned_chain.to_sexpr(), chain.to_sexpr());
 }

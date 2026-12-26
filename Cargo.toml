@@ -14,6 +14,15 @@ autotests = false
 [[test]]
 name = "version_references"
 
+[[test]]
+name = "embedded_seq"
+
+[[test]]
+name = "no_shared"
+
+[[test]]
+name = "self_ref"
+
 [features]
 default = ["loader"]
 loader = ["dep:libloading"]

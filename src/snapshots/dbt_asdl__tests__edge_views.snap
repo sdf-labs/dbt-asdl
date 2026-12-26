@@ -69,7 +69,7 @@ impl<'a> PlainStrRef<'a> {
     pub fn text(self) -> &'a str {
         match self {
             PlainStrRef::Owned(n) => &n.text,
-            PlainStrRef::Arena(n) => n.text,
+            PlainStrRef::Arena(n) => n.text.as_str(),
         }
     }
 
@@ -115,7 +115,7 @@ impl<'a> PlainSeqRef<'a> {
     pub fn opt_str(self) -> Option<PlainStrRef<'a>> {
         match self {
             PlainSeqRef::Owned(n) => n.opt_str.as_ref().map(PlainStrRef::Owned),
-            PlainSeqRef::Arena(n) => n.opt_str.as_ref().map(PlainStrRef::Arena),
+            PlainSeqRef::Arena(n) => n.opt_str.map(PlainStrRef::Arena),
         }
     }
 
