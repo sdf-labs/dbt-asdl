@@ -17,9 +17,6 @@ mod flat;
 mod rust;
 
 fn main() {
-    println!("cargo:rustc-check-cfg=cfg(feature, values(\"builder\"))");
-    println!("cargo:rustc-cfg=feature=\"builder\"");
-
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let asdl_path = manifest.join("tests/fixtures/mini_sql.asdl");
     println!("cargo:rerun-if-changed={}", asdl_path.display());

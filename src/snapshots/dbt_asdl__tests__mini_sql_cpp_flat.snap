@@ -14,140 +14,31 @@ namespace mini_sql {
 inline constexpr uint32_t ABI_VERSION = 1;
 inline constexpr uint64_t SCHEMA_HASH = 0xff4d5ecffde8e1a1ULL;
 
-// Typed node references for products and compound sums.
+namespace ty {
+inline constexpr uint16_t IDENTIFIER = 0;
+inline constexpr uint16_t STRING = 1;
+inline constexpr uint16_t BYTE = 2;
+inline constexpr uint16_t INT = 3;
+inline constexpr uint16_t LONG = 4;
+inline constexpr uint16_t BOOL = 5;
+inline constexpr uint16_t CODE_LOCATION = 6;
+inline constexpr uint16_t SPAN = 7;
+inline constexpr uint16_t BIN_OP = 8;
+inline constexpr uint16_t DATA_TYPE = 9;
+inline constexpr uint16_t LITERAL = 10;
+inline constexpr uint16_t WHEN_THEN = 11;
+inline constexpr uint16_t EXPR = 12;
+inline constexpr uint16_t FILE = 13;
+} // namespace ty
 
-struct CodeLocationRef {
-    uint32_t value;
-
-    static const CodeLocationRef NONE;
-
-    constexpr bool is_none() const noexcept { return value == dbt_asdl::NONE_U32; }
-
-    constexpr bool operator==(const CodeLocationRef& other) const noexcept {
-        return value == other.value;
-    }
-    constexpr bool operator!=(const CodeLocationRef& other) const noexcept {
-        return value != other.value;
-    }
-    constexpr bool operator==(uint32_t raw) const noexcept { return value == raw; }
-    constexpr bool operator!=(uint32_t raw) const noexcept { return value != raw; }
-};
-
-inline constexpr CodeLocationRef CodeLocationRef::NONE{dbt_asdl::NONE_U32};
-
-struct SpanRef {
-    uint32_t value;
-
-    static const SpanRef NONE;
-
-    constexpr bool is_none() const noexcept { return value == dbt_asdl::NONE_U32; }
-
-    constexpr bool operator==(const SpanRef& other) const noexcept {
-        return value == other.value;
-    }
-    constexpr bool operator!=(const SpanRef& other) const noexcept {
-        return value != other.value;
-    }
-    constexpr bool operator==(uint32_t raw) const noexcept { return value == raw; }
-    constexpr bool operator!=(uint32_t raw) const noexcept { return value != raw; }
-};
-
-inline constexpr SpanRef SpanRef::NONE{dbt_asdl::NONE_U32};
-
-struct DataTypeRef {
-    uint32_t value;
-
-    static const DataTypeRef NONE;
-
-    constexpr bool is_none() const noexcept { return value == dbt_asdl::NONE_U32; }
-
-    constexpr bool operator==(const DataTypeRef& other) const noexcept {
-        return value == other.value;
-    }
-    constexpr bool operator!=(const DataTypeRef& other) const noexcept {
-        return value != other.value;
-    }
-    constexpr bool operator==(uint32_t raw) const noexcept { return value == raw; }
-    constexpr bool operator!=(uint32_t raw) const noexcept { return value != raw; }
-};
-
-inline constexpr DataTypeRef DataTypeRef::NONE{dbt_asdl::NONE_U32};
-
-struct LiteralRef {
-    uint32_t value;
-
-    static const LiteralRef NONE;
-
-    constexpr bool is_none() const noexcept { return value == dbt_asdl::NONE_U32; }
-
-    constexpr bool operator==(const LiteralRef& other) const noexcept {
-        return value == other.value;
-    }
-    constexpr bool operator!=(const LiteralRef& other) const noexcept {
-        return value != other.value;
-    }
-    constexpr bool operator==(uint32_t raw) const noexcept { return value == raw; }
-    constexpr bool operator!=(uint32_t raw) const noexcept { return value != raw; }
-};
-
-inline constexpr LiteralRef LiteralRef::NONE{dbt_asdl::NONE_U32};
-
-struct WhenThenRef {
-    uint32_t value;
-
-    static const WhenThenRef NONE;
-
-    constexpr bool is_none() const noexcept { return value == dbt_asdl::NONE_U32; }
-
-    constexpr bool operator==(const WhenThenRef& other) const noexcept {
-        return value == other.value;
-    }
-    constexpr bool operator!=(const WhenThenRef& other) const noexcept {
-        return value != other.value;
-    }
-    constexpr bool operator==(uint32_t raw) const noexcept { return value == raw; }
-    constexpr bool operator!=(uint32_t raw) const noexcept { return value != raw; }
-};
-
-inline constexpr WhenThenRef WhenThenRef::NONE{dbt_asdl::NONE_U32};
-
-struct ExprRef {
-    uint32_t value;
-
-    static const ExprRef NONE;
-
-    constexpr bool is_none() const noexcept { return value == dbt_asdl::NONE_U32; }
-
-    constexpr bool operator==(const ExprRef& other) const noexcept {
-        return value == other.value;
-    }
-    constexpr bool operator!=(const ExprRef& other) const noexcept {
-        return value != other.value;
-    }
-    constexpr bool operator==(uint32_t raw) const noexcept { return value == raw; }
-    constexpr bool operator!=(uint32_t raw) const noexcept { return value != raw; }
-};
-
-inline constexpr ExprRef ExprRef::NONE{dbt_asdl::NONE_U32};
-
-struct FileRef {
-    uint32_t value;
-
-    static const FileRef NONE;
-
-    constexpr bool is_none() const noexcept { return value == dbt_asdl::NONE_U32; }
-
-    constexpr bool operator==(const FileRef& other) const noexcept {
-        return value == other.value;
-    }
-    constexpr bool operator!=(const FileRef& other) const noexcept {
-        return value != other.value;
-    }
-    constexpr bool operator==(uint32_t raw) const noexcept { return value == raw; }
-    constexpr bool operator!=(uint32_t raw) const noexcept { return value != raw; }
-};
-
-inline constexpr FileRef FileRef::NONE{dbt_asdl::NONE_U32};
+// Forward declarations for product and compound sum types.
+struct CodeLocation;
+struct Span;
+struct DataType;
+struct Literal;
+struct WhenThen;
+struct Expr;
+struct File;
 
 // Simple sum enums and compound sum constructor tags.
 
@@ -213,7 +104,7 @@ constexpr std::optional<ExprTag> expr_tag_from_u16(uint16_t v) noexcept {
     }
 }
 
-// C-compatible record structs for products and constructor payloads.
+// Plain product structs in topological order (embedded by value).
 
 struct CodeLocation {
     dbt_asdl::OptInt lineno;
@@ -222,93 +113,201 @@ struct CodeLocation {
 };
 
 struct Span {
-    CodeLocationRef start;
-    CodeLocationRef end;
+    CodeLocation start;
+    CodeLocation end;
 };
+
+// Pointer-linked product structs, compound sum payloads, and tagged sum structs.
 
 namespace data_type {
 
 struct Int {
-    SpanRef span;
-    uint8_t nullable;
+    ::mini_sql::Span span;
+    bool nullable;
     dbt_asdl::OptBool unsigned_;
     dbt_asdl::OptByte width;
 };
 
 struct Bool {
-    SpanRef span;
-    uint8_t nullable;
+    ::mini_sql::Span span;
+    bool nullable;
 };
 
 } // namespace data_type
 
+struct DataType {
+    DataTypeTag tag;
+    union {
+        const data_type::Int* int_;
+        const data_type::Bool* bool_;
+    } payload;
+
+    const data_type::Int* as_int() const noexcept {
+        return tag == DataTypeTag::Int ? payload.int_ : nullptr;
+    }
+
+    const data_type::Bool* as_bool() const noexcept {
+        return tag == DataTypeTag::Bool ? payload.bool_ : nullptr;
+    }
+};
+
+static_assert(
+    sizeof(DataType) == 2 * sizeof(void*) &&
+    alignof(DataType) == alignof(void*) &&
+    offsetof(DataType, payload) == sizeof(void*)
+);
+
 namespace literal {
 
 struct Number {
-    SpanRef span;
-    dbt_asdl::FlatStr text;
+    ::mini_sql::Span span;
+    dbt_asdl::Str text;
 };
 
 struct String {
-    SpanRef span;
-    dbt_asdl::FlatStr value;
+    ::mini_sql::Span span;
+    dbt_asdl::Str value;
 };
 
 struct Null {
-    SpanRef span;
+    ::mini_sql::Span span;
 };
 
 } // namespace literal
 
+struct Literal {
+    LiteralTag tag;
+    union {
+        const literal::Number* number;
+        const literal::String* string;
+        const literal::Null* null;
+    } payload;
+
+    const literal::Number* as_number() const noexcept {
+        return tag == LiteralTag::Number ? payload.number : nullptr;
+    }
+
+    const literal::String* as_string() const noexcept {
+        return tag == LiteralTag::String ? payload.string : nullptr;
+    }
+
+    const literal::Null* as_null() const noexcept {
+        return tag == LiteralTag::Null ? payload.null : nullptr;
+    }
+};
+
+static_assert(
+    sizeof(Literal) == 2 * sizeof(void*) &&
+    alignof(Literal) == alignof(void*) &&
+    offsetof(Literal, payload) == sizeof(void*)
+);
+
 struct WhenThen {
-    ExprRef when;
-    ExprRef then;
-    uint8_t op;
+    const Expr* when;
+    const Expr* then;
+    dbt_asdl::OptEnum<BinOp> op;
 };
 
 namespace expr {
 
 struct Identifier {
-    SpanRef span;
-    dbt_asdl::FlatSeq parts;
+    ::mini_sql::Span span;
+    dbt_asdl::ArenaList<dbt_asdl::Str> parts;
 };
 
 struct Literal {
-    SpanRef span;
-    LiteralRef value;
+    ::mini_sql::Span span;
+    const ::mini_sql::Literal* value;
 };
 
 struct BinaryOp {
-    SpanRef span;
-    ExprRef left;
-    uint8_t op;
-    ExprRef right;
+    ::mini_sql::Span span;
+    const ::mini_sql::Expr* left;
+    ::mini_sql::BinOp op;
+    const ::mini_sql::Expr* right;
 };
 
 struct Case {
-    SpanRef span;
-    ExprRef operand;
-    dbt_asdl::FlatSeq cases;
-    ExprRef else_;
+    ::mini_sql::Span span;
+    const ::mini_sql::Expr* operand;
+    dbt_asdl::ArenaList<const ::mini_sql::WhenThen*> cases;
+    const ::mini_sql::Expr* else_;
 };
 
 struct Cast {
-    SpanRef span;
-    ExprRef e;
-    DataTypeRef to;
-    dbt_asdl::FlatSeq notes;
-    dbt_asdl::FlatSeq flags;
-    dbt_asdl::FlatSeq ops;
+    ::mini_sql::Span span;
+    const ::mini_sql::Expr* e;
+    const ::mini_sql::DataType* to;
+    dbt_asdl::ArenaList<dbt_asdl::Str> notes;
+    dbt_asdl::ArenaList<int32_t> flags;
+    dbt_asdl::ArenaList<::mini_sql::BinOp> ops;
 };
 
 } // namespace expr
 
-struct File {
-    dbt_asdl::FlatSeq exprs;
-    dbt_asdl::FlatSeq spans;
+struct Expr {
+    ExprTag tag;
+    union {
+        const expr::Identifier* identifier;
+        const expr::Literal* literal;
+        const expr::BinaryOp* binary_op;
+        const expr::Case* case_;
+        const expr::Cast* cast;
+    } payload;
+
+    const expr::Identifier* as_identifier() const noexcept {
+        return tag == ExprTag::Identifier ? payload.identifier : nullptr;
+    }
+
+    const expr::Literal* as_literal() const noexcept {
+        return tag == ExprTag::Literal ? payload.literal : nullptr;
+    }
+
+    const expr::BinaryOp* as_binary_op() const noexcept {
+        return tag == ExprTag::BinaryOp ? payload.binary_op : nullptr;
+    }
+
+    const expr::Case* as_case() const noexcept {
+        return tag == ExprTag::Case ? payload.case_ : nullptr;
+    }
+
+    const expr::Cast* as_cast() const noexcept {
+        return tag == ExprTag::Cast ? payload.cast : nullptr;
+    }
 };
 
-// Typed views and projections over dbt_asdl::Node and dbt_asdl::TreeView.
+static_assert(
+    sizeof(Expr) == 2 * sizeof(void*) &&
+    alignof(Expr) == alignof(void*) &&
+    offsetof(Expr, payload) == sizeof(void*)
+);
+
+struct File {
+    dbt_asdl::ArenaList<const Expr*> exprs;
+    dbt_asdl::ArenaList<Span> spans;
+};
+
+// Drift-safe @stable projection records (pointer edges use PortRef / OptPortRef).
+namespace stable {
+
+struct WhenThen {
+    dbt_asdl::PortRef when;
+    dbt_asdl::PortRef then;
+    dbt_asdl::OptEnum<::mini_sql::BinOp> op;
+};
+
+static_assert(
+    sizeof(WhenThen) == sizeof(::mini_sql::WhenThen) &&
+    alignof(WhenThen) == alignof(::mini_sql::WhenThen) &&
+    offsetof(WhenThen, when) == offsetof(::mini_sql::WhenThen, when) &&
+    offsetof(WhenThen, then) == offsetof(::mini_sql::WhenThen, then) &&
+    offsetof(WhenThen, op) == offsetof(::mini_sql::WhenThen, op)
+);
+
+} // namespace stable
+
+// Node views (@stable views tolerate schema drift; unmarked views require SCHEMA_HASH)
+// and exact-schema fast-path TreeView root projections.
 
 class DataTypeView {
 public:
@@ -317,12 +316,11 @@ public:
     constexpr dbt_asdl::Node node() const noexcept { return node_; }
 
     std::optional<DataTypeTag> tag() const noexcept {
-        auto tree = node_.tree();
-        auto ty = tree.type_by_name("data_type");
-        if (!ty) {
+        if (node_.tree().abi_version() != ABI_VERSION ||
+            node_.tree().type_by_name("data_type") != node_.type_index()) {
             return std::nullopt;
         }
-        auto raw_tag = tree.sum_tag(*ty, node_.index());
+        auto raw_tag = node_.sum_tag();
         if (!raw_tag) {
             return std::nullopt;
         }
@@ -330,10 +328,16 @@ public:
     }
 
     const data_type::Int* as_int() const noexcept {
+        if (node_.tree().abi_version() != ABI_VERSION) {
+            return nullptr;
+        }
         return node_.as_payload<data_type::Int>("data_type", static_cast<uint16_t>(DataTypeTag::Int));
     }
 
     const data_type::Bool* as_bool() const noexcept {
+        if (node_.tree().abi_version() != ABI_VERSION) {
+            return nullptr;
+        }
         return node_.as_payload<data_type::Bool>("data_type", static_cast<uint16_t>(DataTypeTag::Bool));
     }
 
@@ -348,12 +352,12 @@ public:
     constexpr dbt_asdl::Node node() const noexcept { return node_; }
 
     std::optional<LiteralTag> tag() const noexcept {
-        auto tree = node_.tree();
-        auto ty = tree.type_by_name("literal");
-        if (!ty) {
+        if (node_.tree().abi_version() != ABI_VERSION ||
+            node_.tree().schema_hash() != SCHEMA_HASH ||
+            node_.tree().type_by_name("literal") != node_.type_index()) {
             return std::nullopt;
         }
-        auto raw_tag = tree.sum_tag(*ty, node_.index());
+        auto raw_tag = node_.sum_tag();
         if (!raw_tag) {
             return std::nullopt;
         }
@@ -361,14 +365,26 @@ public:
     }
 
     const literal::Number* as_number() const noexcept {
+        if (node_.tree().abi_version() != ABI_VERSION ||
+            node_.tree().schema_hash() != SCHEMA_HASH) {
+            return nullptr;
+        }
         return node_.as_payload<literal::Number>("literal", static_cast<uint16_t>(LiteralTag::Number));
     }
 
     const literal::String* as_string() const noexcept {
+        if (node_.tree().abi_version() != ABI_VERSION ||
+            node_.tree().schema_hash() != SCHEMA_HASH) {
+            return nullptr;
+        }
         return node_.as_payload<literal::String>("literal", static_cast<uint16_t>(LiteralTag::String));
     }
 
     const literal::Null* as_null() const noexcept {
+        if (node_.tree().abi_version() != ABI_VERSION ||
+            node_.tree().schema_hash() != SCHEMA_HASH) {
+            return nullptr;
+        }
         return node_.as_payload<literal::Null>("literal", static_cast<uint16_t>(LiteralTag::Null));
     }
 
@@ -383,12 +399,12 @@ public:
     constexpr dbt_asdl::Node node() const noexcept { return node_; }
 
     std::optional<ExprTag> tag() const noexcept {
-        auto tree = node_.tree();
-        auto ty = tree.type_by_name("expr");
-        if (!ty) {
+        if (node_.tree().abi_version() != ABI_VERSION ||
+            node_.tree().schema_hash() != SCHEMA_HASH ||
+            node_.tree().type_by_name("expr") != node_.type_index()) {
             return std::nullopt;
         }
-        auto raw_tag = tree.sum_tag(*ty, node_.index());
+        auto raw_tag = node_.sum_tag();
         if (!raw_tag) {
             return std::nullopt;
         }
@@ -396,22 +412,42 @@ public:
     }
 
     const expr::Identifier* as_identifier() const noexcept {
+        if (node_.tree().abi_version() != ABI_VERSION ||
+            node_.tree().schema_hash() != SCHEMA_HASH) {
+            return nullptr;
+        }
         return node_.as_payload<expr::Identifier>("expr", static_cast<uint16_t>(ExprTag::Identifier));
     }
 
     const expr::Literal* as_literal() const noexcept {
+        if (node_.tree().abi_version() != ABI_VERSION ||
+            node_.tree().schema_hash() != SCHEMA_HASH) {
+            return nullptr;
+        }
         return node_.as_payload<expr::Literal>("expr", static_cast<uint16_t>(ExprTag::Literal));
     }
 
     const expr::BinaryOp* as_binary_op() const noexcept {
+        if (node_.tree().abi_version() != ABI_VERSION ||
+            node_.tree().schema_hash() != SCHEMA_HASH) {
+            return nullptr;
+        }
         return node_.as_payload<expr::BinaryOp>("expr", static_cast<uint16_t>(ExprTag::BinaryOp));
     }
 
     const expr::Case* as_case() const noexcept {
+        if (node_.tree().abi_version() != ABI_VERSION ||
+            node_.tree().schema_hash() != SCHEMA_HASH) {
+            return nullptr;
+        }
         return node_.as_payload<expr::Case>("expr", static_cast<uint16_t>(ExprTag::Case));
     }
 
     const expr::Cast* as_cast() const noexcept {
+        if (node_.tree().abi_version() != ABI_VERSION ||
+            node_.tree().schema_hash() != SCHEMA_HASH) {
+            return nullptr;
+        }
         return node_.as_payload<expr::Cast>("expr", static_cast<uint16_t>(ExprTag::Cast));
     }
 
@@ -420,117 +456,85 @@ private:
 };
 
 inline const CodeLocation* as_code_location(dbt_asdl::Node node) noexcept {
+    if (node.tree().abi_version() != ABI_VERSION || node.tree().schema_hash() != SCHEMA_HASH) {
+        return nullptr;
+    }
     return node.as_product<CodeLocation>("code_location");
 }
 
-inline const CodeLocation* as_code_location(dbt_asdl::TreeView tree, CodeLocationRef ref) noexcept {
-    if (ref.is_none()) {
-        return nullptr;
-    }
-    auto ty = tree.type_by_name("code_location");
-    if (!ty) {
-        return nullptr;
-    }
-    return tree.product<CodeLocation>(*ty, ref.value);
+inline const CodeLocation* as_code_location(dbt_asdl::TreeView tree) noexcept {
+    return tree.as_root<CodeLocation>(ABI_VERSION, SCHEMA_HASH, ty::CODE_LOCATION);
 }
 
 inline const Span* as_span(dbt_asdl::Node node) noexcept {
+    if (node.tree().abi_version() != ABI_VERSION || node.tree().schema_hash() != SCHEMA_HASH) {
+        return nullptr;
+    }
     return node.as_product<Span>("span");
 }
 
-inline const Span* as_span(dbt_asdl::TreeView tree, SpanRef ref) noexcept {
-    if (ref.is_none()) {
-        return nullptr;
-    }
-    auto ty = tree.type_by_name("span");
-    if (!ty) {
-        return nullptr;
-    }
-    return tree.product<Span>(*ty, ref.value);
+inline const Span* as_span(dbt_asdl::TreeView tree) noexcept {
+    return tree.as_root<Span>(ABI_VERSION, SCHEMA_HASH, ty::SPAN);
 }
 
 inline std::optional<DataTypeView> as_data_type(dbt_asdl::Node node) noexcept {
-    if (node.tree().type_by_name("data_type") != node.type_index()) {
+    if (node.tree().abi_version() != ABI_VERSION ||
+        node.tree().type_by_name("data_type") != node.type_index()) {
         return std::nullopt;
     }
     return DataTypeView(node);
 }
 
-inline std::optional<DataTypeView> as_data_type(dbt_asdl::TreeView tree, DataTypeRef ref) noexcept {
-    if (ref.is_none()) {
-        return std::nullopt;
-    }
-    auto ty = tree.type_by_name("data_type");
-    if (!ty || !tree.sum_tag(*ty, ref.value)) {
-        return std::nullopt;
-    }
-    return DataTypeView(dbt_asdl::Node(tree.raw(), *ty, ref.value));
+inline const DataType* as_data_type(dbt_asdl::TreeView tree) noexcept {
+    return tree.as_root<DataType>(ABI_VERSION, SCHEMA_HASH, ty::DATA_TYPE);
 }
 
 inline std::optional<LiteralView> as_literal(dbt_asdl::Node node) noexcept {
-    if (node.tree().type_by_name("literal") != node.type_index()) {
+    if (node.tree().abi_version() != ABI_VERSION ||
+        node.tree().schema_hash() != SCHEMA_HASH ||
+        node.tree().type_by_name("literal") != node.type_index()) {
         return std::nullopt;
     }
     return LiteralView(node);
 }
 
-inline std::optional<LiteralView> as_literal(dbt_asdl::TreeView tree, LiteralRef ref) noexcept {
-    if (ref.is_none()) {
-        return std::nullopt;
-    }
-    auto ty = tree.type_by_name("literal");
-    if (!ty || !tree.sum_tag(*ty, ref.value)) {
-        return std::nullopt;
-    }
-    return LiteralView(dbt_asdl::Node(tree.raw(), *ty, ref.value));
+inline const Literal* as_literal(dbt_asdl::TreeView tree) noexcept {
+    return tree.as_root<Literal>(ABI_VERSION, SCHEMA_HASH, ty::LITERAL);
 }
 
-inline const WhenThen* as_when_then(dbt_asdl::Node node) noexcept {
-    return node.as_product<WhenThen>("when_then");
+inline const stable::WhenThen* as_when_then(dbt_asdl::Node node) noexcept {
+    if (node.tree().abi_version() != ABI_VERSION) {
+        return nullptr;
+    }
+    return node.as_product<stable::WhenThen>("when_then");
 }
 
-inline const WhenThen* as_when_then(dbt_asdl::TreeView tree, WhenThenRef ref) noexcept {
-    if (ref.is_none()) {
-        return nullptr;
-    }
-    auto ty = tree.type_by_name("when_then");
-    if (!ty) {
-        return nullptr;
-    }
-    return tree.product<WhenThen>(*ty, ref.value);
+inline const WhenThen* as_when_then(dbt_asdl::TreeView tree) noexcept {
+    return tree.as_root<WhenThen>(ABI_VERSION, SCHEMA_HASH, ty::WHEN_THEN);
 }
 
 inline std::optional<ExprView> as_expr(dbt_asdl::Node node) noexcept {
-    if (node.tree().type_by_name("expr") != node.type_index()) {
+    if (node.tree().abi_version() != ABI_VERSION ||
+        node.tree().schema_hash() != SCHEMA_HASH ||
+        node.tree().type_by_name("expr") != node.type_index()) {
         return std::nullopt;
     }
     return ExprView(node);
 }
 
-inline std::optional<ExprView> as_expr(dbt_asdl::TreeView tree, ExprRef ref) noexcept {
-    if (ref.is_none()) {
-        return std::nullopt;
-    }
-    auto ty = tree.type_by_name("expr");
-    if (!ty || !tree.sum_tag(*ty, ref.value)) {
-        return std::nullopt;
-    }
-    return ExprView(dbt_asdl::Node(tree.raw(), *ty, ref.value));
+inline const Expr* as_expr(dbt_asdl::TreeView tree) noexcept {
+    return tree.as_root<Expr>(ABI_VERSION, SCHEMA_HASH, ty::EXPR);
 }
 
 inline const File* as_file(dbt_asdl::Node node) noexcept {
+    if (node.tree().abi_version() != ABI_VERSION || node.tree().schema_hash() != SCHEMA_HASH) {
+        return nullptr;
+    }
     return node.as_product<File>("file");
 }
 
-inline const File* as_file(dbt_asdl::TreeView tree, FileRef ref) noexcept {
-    if (ref.is_none()) {
-        return nullptr;
-    }
-    auto ty = tree.type_by_name("file");
-    if (!ty) {
-        return nullptr;
-    }
-    return tree.product<File>(*ty, ref.value);
+inline const File* as_file(dbt_asdl::TreeView tree) noexcept {
+    return tree.as_root<File>(ABI_VERSION, SCHEMA_HASH, ty::FILE);
 }
 
 } // namespace mini_sql

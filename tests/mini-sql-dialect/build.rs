@@ -23,11 +23,15 @@ fn main() {
 
     let legacy_dir = out_dir.join("legacy");
     fs::create_dir_all(&legacy_dir).expect("create legacy out_dir");
+    dbt_asdl::codegen::rust::generate_trees(&legacy_asdl, legacy_dir.join("gen.rs"))
+        .expect("failed to generate legacy Rust AST trees");
     dbt_asdl::codegen::rust::generate_flat(&legacy_asdl, legacy_dir.join("gen_flat.rs"))
         .expect("failed to generate legacy flat Rust AST");
 
     let v2_dir = out_dir.join("v2");
     fs::create_dir_all(&v2_dir).expect("create v2 out_dir");
+    dbt_asdl::codegen::rust::generate_trees(&v2_asdl, v2_dir.join("gen.rs"))
+        .expect("failed to generate v2 Rust AST trees");
     dbt_asdl::codegen::rust::generate_flat(&v2_asdl, v2_dir.join("gen_flat.rs"))
         .expect("failed to generate v2 flat Rust AST");
 }

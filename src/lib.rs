@@ -22,6 +22,7 @@
 //!     .expect("failed to generate flat Rust AST from sql.asdl");
 //! ```
 
+mod arena;
 pub(crate) mod asdl;
 pub(crate) mod emission;
 pub(crate) mod flat;
@@ -29,10 +30,9 @@ mod flat_runtime;
 pub(crate) mod rust;
 mod sexpr;
 
+pub use arena::{ARENA_LIST_INLINE_CAPACITY, Arena, ArenaList, ArenaStr, OptStr};
 pub use flat_runtime::*;
-pub use sexpr::{IdentList, Sexpr, StringList, StringListIter};
-/// Interned string type for ASDL `identifier` fields.
-pub use ustr::Ustr as Identifier;
+pub use sexpr::{Sexpr, StringList, StringListIter};
 
 /// Read-only ASDL schema AST and parser API.
 pub mod schema {
@@ -209,13 +209,85 @@ module Edge {
             CodegenError("s.A.node: field name reserved for view structs".to_string())
         );
 
-        let collision = parse_str("module M { ident_list = A }").unwrap();
+        let collision = parse_str("module M { string_list = A }").unwrap();
         assert_eq!(
             generate(&collision, "m.asdl").unwrap_err(),
             CodegenError(
-                "generated read-API name 'IdentList' collides with an existing name".to_string()
+                "generated read-API name 'StringList' collides with an existing name".to_string()
             )
         );
+
+        let empty_prod = parse_str("module M { empty = () }").unwrap();
+        assert_eq!(
+            generate(&empty_prod, "m.asdl").unwrap_err(),
+            CodegenError("empty: product must have at least one field or attribute".to_string())
+        );
+
+        let ctor_to_owned = parse_str("module M { s = ToOwned(int x) }").unwrap();
+        assert_eq!(
+            generate(&ctor_to_owned, "m.asdl").unwrap_err(),
+            CodegenError(
+                "s.ToOwned: constructor method 'to_owned' collides with a generated method"
+                    .to_string()
+            )
+        );
+
+        let ctor_with_attr =
+            parse_str("module M { s = WithSpan(int x) attributes (int span) }").unwrap();
+        assert_eq!(
+            generate(&ctor_with_attr, "m.asdl").unwrap_err(),
+            CodegenError(
+                "s.WithSpan: constructor method 'with_span' collides with a generated method"
+                    .to_string()
+            )
+        );
+
+        let ctor_set_attr =
+            parse_str("module M { s = SetSpan(int x) attributes (int span) }").unwrap();
+        assert_eq!(
+            generate(&ctor_set_attr, "m.asdl").unwrap_err(),
+            CodegenError(
+                "s.SetSpan: constructor method 'set_span' collides with a generated method"
+                    .to_string()
+            )
+        );
+
+        let variants: Vec<String> = (0..256).map(|i| format!("V{i}")).collect();
+        let too_many_simple =
+            parse_str(&format!("module M {{ big = {} }}", variants.join(" | "))).unwrap();
+        assert_eq!(
+            generate(&too_many_simple, "m.asdl").unwrap_err(),
+            CodegenError("big: simple sum has 256 constructors (maximum is 255)".to_string())
+        );
+
+        let shared_field_new = parse_str("module M { change = (int old, int new) }").unwrap();
+        assert_eq!(
+            generate(&shared_field_new, "m.asdl").unwrap_err(),
+            CodegenError("change.new: field name collides with a generated method".to_string())
+        );
+
+        let shared_field_alloc = parse_str("module M { p = (int alloc) }").unwrap();
+        assert_eq!(
+            generate(&shared_field_alloc, "m.asdl").unwrap_err(),
+            CodegenError("p.alloc: field name collides with a generated method".to_string())
+        );
+
+        let shared_field_with_attr =
+            parse_str("module M { p = (int with_span) attributes (int span) }").unwrap();
+        assert_eq!(
+            generate(&shared_field_with_attr, "m.asdl").unwrap_err(),
+            CodegenError("p.with_span: field name collides with a generated method".to_string())
+        );
+
+        let shared_field_set_attr =
+            parse_str("module M { p = (int set_span) attributes (int span) }").unwrap();
+        assert_eq!(
+            generate(&shared_field_set_attr, "m.asdl").unwrap_err(),
+            CodegenError("p.set_span: field name collides with a generated method".to_string())
+        );
+
+        let arena_field_new = parse_str("module M { change = (string old, string new) }").unwrap();
+        assert!(generate(&arena_field_new, "m.asdl").is_ok());
     }
 
     #[test]
@@ -227,21 +299,19 @@ module Edge {
         std::fs::write(&spec_path, MINI_SQL_ASDL).unwrap();
 
         let paths = generate_flat(&spec_path, tmp_dir.join("gen_flat.rs")).unwrap();
-        assert_eq!(paths.len(), 2);
+        assert_eq!(paths, vec![tmp_dir.join("gen_flat.rs")]);
 
         let cpp_paths =
             crate::codegen::cpp::generate_flat(&spec_path, tmp_dir.join("gen_flat.hpp")).unwrap();
         assert_eq!(cpp_paths, vec![tmp_dir.join("gen_flat.hpp")]);
 
         let flat = std::fs::read_to_string(tmp_dir.join("gen_flat.rs")).unwrap();
-        let convert = std::fs::read_to_string(tmp_dir.join("gen_convert.rs")).unwrap();
         let cpp_flat = std::fs::read_to_string(tmp_dir.join("gen_flat.hpp")).unwrap();
 
         let _ = std::fs::remove_dir_all(&tmp_dir);
 
         assert!(!flat.contains("Sql"), "the flat target must not mention Sql");
         insta::assert_snapshot!("mini_sql_flat", flat);
-        insta::assert_snapshot!("mini_sql_convert", convert);
         insta::assert_snapshot!("mini_sql_cpp_flat", cpp_flat);
     }
 
@@ -253,45 +323,22 @@ module Edge {
         .unwrap();
         let flat = generate_flat_from_module(&scalar_and_simple_sum_seq, "m.asdl", fnv1a64(b""))
             .expect("scalar and simple-sum sequences are supported");
-        assert!(
-            flat.flat
-                .contains("pub fn push_byte_seq(&mut self, items: &[u8]) -> FlatSeq")
-        );
-        assert!(
-            flat.flat
-                .contains("pub fn push_int_seq(&mut self, items: &[i32]) -> FlatSeq")
-        );
-        assert!(
-            flat.flat
-                .contains("pub fn push_long_seq(&mut self, items: &[i64]) -> FlatSeq")
-        );
-        assert!(
-            flat.flat
-                .contains("pub fn push_bool_seq(&mut self, items: &[u8]) -> FlatSeq")
-        );
-        assert!(
-            flat.flat
-                .contains("pub fn push_op_seq(&mut self, items: &[u8]) -> FlatSeq")
-        );
-        assert!(flat.flat.contains("ops: FlatSeq<op(u8)>"));
-        assert!(flat.convert.contains("b.push_byte_seq(r.bs())"));
-        assert!(flat.convert.contains("b.push_int_seq(r.is())"));
-        assert!(flat.convert.contains("b.push_long_seq(r.ls())"));
-        assert!(flat.convert.contains("b.push_bool_seq(&items)"));
-        assert!(flat.convert.contains("b.push_op_seq(&items)"));
+        assert!(flat.contains("ops: ArenaList<op(u8)>"));
+        assert!(flat.contains("unsafe impl dbt_asdl::ArenaRoot for super::arena::P<'_>"));
+        assert!(flat.contains("unsafe impl dbt_asdl::ArenaRoot for super::arena::File<'_>"));
+        assert!(flat.contains("enc: dbt_asdl::FlatEnc::InlineNode as u8,"));
+        assert!(flat.contains("enc: dbt_asdl::FlatEnc::Seq as u8,"));
+        assert!(!flat.contains("use dbt_asdl::*;"));
 
         let without_file = parse_str("module M { p = (int x) }").unwrap();
         let flat_no_file = generate_flat_from_module(&without_file, "m.asdl", fnv1a64(b""))
             .expect("flat layout does not require a 'file' root type");
-        assert!(
-            flat_no_file
-                .flat
-                .contains("pub fn push_p(&mut self, r: P) -> PRef")
-        );
-        assert!(
-            flat_no_file
-                .convert
-                .contains("pub fn lower_p(b: &mut TreeBuilder, r: ast::P) -> PRef")
+        assert!(flat_no_file.contains("unsafe impl dbt_asdl::ArenaRoot for super::shared::P"));
+
+        let empty_prod = parse_str("module M { empty = () }").unwrap();
+        assert_eq!(
+            generate_flat_from_module(&empty_prod, "m.asdl", fnv1a64(b"")).unwrap_err(),
+            CodegenError("empty: product must have at least one field or attribute".to_string())
         );
     }
 
@@ -348,20 +395,28 @@ module Edge {
         assert_eq!(crate::codegen::rust::uncamel("SelectItem"), "select_item");
         assert_eq!(crate::codegen::rust::rust_field("type"), "r#type");
         assert_eq!(crate::codegen::rust::rust_field("name"), "name");
-        assert_eq!(crate::codegen::rust::builtin_rust_type("string"), Some("&'a str"));
+        assert_eq!(
+            crate::codegen::rust::builtin_rust_type("string"),
+            Some("dbt_asdl::ArenaStr<'a>")
+        );
+        assert_eq!(
+            crate::codegen::rust::builtin_rust_type("identifier"),
+            Some("dbt_asdl::ArenaStr<'a>")
+        );
         assert!(crate::codegen::rust::is_scalar_builtin("bool"));
         assert!(!crate::codegen::rust::is_scalar_builtin("string"));
+        assert!(!crate::codegen::rust::is_scalar_builtin("identifier"));
     }
 
     #[test]
     fn generates_mixed_bare_and_payload_sum_arms() {
         let module = parse_str("module M { @stable expr = Lit(int value) | Empty }").unwrap();
         let trees = generate(&module, "m.asdl").expect("tree codegen succeeds");
-        assert!(trees.arena.contains("    Empty,\n"));
+        assert!(trees.arena.contains("    Empty = 1,\n"));
         assert!(
             trees
                 .arena
-                .contains("Self::Empty => crate::owned::Expr::Empty,")
+                .contains("Self::Empty => super::owned::Expr::Empty,")
         );
         assert!(trees.owned.contains("    Empty,\n"));
         assert!(
@@ -377,20 +432,44 @@ module Edge {
 
         let flat =
             generate_flat_from_module(&module, "m.asdl", fnv1a64(b"")).expect("flat codegen");
-        assert!(
-            flat.flat
-                .contains("pub fn push_expr_empty(&mut self) -> ExprRef")
-        );
-        assert!(flat.flat.contains("variant 1: Empty (bare)"));
-        assert!(
-            flat.convert
-                .contains("ast::ExprView::Empty => b.push_expr_empty(),")
-        );
+        assert!(flat.contains("payload_size: dbt_asdl::NONE_U16,"));
+        assert!(flat.contains("variant 1: Empty (bare)"));
+        assert!(flat.contains("unsafe impl dbt_asdl::ArenaRoot for super::arena::Expr<'_>"));
 
         let cpp =
             generate_cpp_flat_from_module(&module, "m.asdl", fnv1a64(b"")).expect("cpp codegen");
         assert!(cpp.contains("Empty = 1,"));
         assert!(!cpp.contains("as_empty"));
+        assert!(cpp.contains("bool is_empty() const noexcept {"));
+        assert!(!cpp.contains("struct Empty {"));
+    }
+
+    #[test]
+    fn generates_cpp_topologically_sorted_plain_products() {
+        let spec = r#"
+module Topo {
+  outer = (span loc, span? opt_loc, inner* items)
+  span = (code_location start, code_location end)
+  code_location = (int line, int col)
+  inner = (int* nums)
+}
+"#;
+        let module = parse_str(spec).unwrap();
+        let cpp =
+            generate_cpp_flat_from_module(&module, "topo.asdl", fnv1a64(b"")).expect("cpp codegen");
+
+        let pos_loc = cpp
+            .find("struct CodeLocation {")
+            .expect("CodeLocation defined");
+        let pos_span = cpp.find("struct Span {").expect("Span defined");
+        let pos_inner = cpp.find("struct Inner {").expect("Inner defined");
+        let pos_outer = cpp.find("struct Outer {").expect("Outer defined");
+
+        assert!(pos_loc < pos_span, "CodeLocation must precede Span");
+        assert!(pos_span < pos_outer, "Span must precede Outer");
+        assert!(pos_inner < pos_outer, "Inner must precede Outer");
+        assert!(cpp.contains("const Span* opt_loc;"));
+        assert!(cpp.contains("dbt_asdl::ArenaList<Inner> items;"));
     }
 
     #[test]
@@ -406,6 +485,7 @@ module M {
         let trees = generate(&module, "m.asdl").expect("tree codegen succeeds");
 
         let expected_shared = "\
+#[repr(C)]
 #[derive(Copy, Clone, Debug, Eq)]
 pub struct SharedMarker {
     pub span: Span,
@@ -419,9 +499,10 @@ impl PartialEq for SharedMarker {
         assert!(trees.shared.contains(expected_shared));
 
         let expected_arena = "\
+#[repr(C)]
 #[derive(Copy, Clone, Debug, Eq)]
 pub struct ArenaMarker<'a> {
-    pub span_source: &'a str,
+    pub span_source: dbt_asdl::ArenaStr<'a>,
 }
 
 impl<'a> PartialEq for ArenaMarker<'a> {
@@ -460,10 +541,10 @@ module M {
             trees.shared,
             "// File automatically generated by dbt-asdl from m.asdl. Do not edit.\n"
         );
-        assert!(!trees.arena.contains("crate::shared"));
-        assert!(!trees.owned.contains("crate::shared"));
-        assert!(!trees.views.contains("crate::shared"));
-        assert!(!trees.sexpr.contains("crate::shared"));
+        assert!(!trees.arena.contains("super::shared"));
+        assert!(!trees.owned.contains("super::shared"));
+        assert!(!trees.views.contains("super::shared"));
+        assert!(!trees.sexpr.contains("super::shared"));
     }
 
     #[test]
@@ -471,10 +552,24 @@ module M {
         let module = parse_str(include_str!("../tests/fixtures/embedded_seq.asdl")).unwrap();
         let trees = generate(&module, "embedded_seq.asdl").expect("tree codegen succeeds");
 
-        for name in ["Holder", "ByValue", "ByOption", "ByAttribute", "Outer"] {
-            let expected = format!("#[derive(Debug, PartialEq, Eq)]\npub struct {name}<'a> {{");
+        for name in ["Holder", "ByValue", "Outer"] {
+            let expected = format!(
+                "#[repr(C)]\n#[derive(Debug, PartialEq, Eq, Default)]\npub struct {name}<'a> {{"
+            );
             assert!(trees.arena.contains(&expected), "{name} must not derive Clone");
         }
+        assert!(
+            trees.arena.contains(
+                "#[repr(C)]\n#[derive(Debug, PartialEq, Eq)]\npub struct ByAttribute<'a> {"
+            ),
+            "ByAttribute must not derive Clone"
+        );
+        assert!(
+            trees.arena.contains(
+                "#[repr(C)]\n#[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]\npub struct ByOption<'a> {"
+            ),
+            "ByOption holds Option<HolderRef<'a>> and derives Copy + Clone"
+        );
     }
 
     #[test]
@@ -489,5 +584,37 @@ module M {
             let expected = format!("pub struct {}<'a> {{", info.rust);
             assert!(trees.arena.contains(&expected), "{name} must declare the arena lifetime");
         }
+    }
+
+    #[test]
+    fn nested_stable_sum_projection_uses_super_super_paths() {
+        let spec = r#"
+module Nested {
+  span = (int start, int end)
+  tag = A | B
+  note = (string text)
+  expr = Lit(int v)
+  @stable
+  item = WithPorts(expr target, tag t, tag? opt_t, tag* tags, note n, note* notes)
+       attributes (span span)
+}
+"#;
+        let module = parse_str(spec).unwrap();
+        let flat = generate_flat_from_module(&module, "nested.asdl", fnv1a64(b""))
+            .expect("flat codegen succeeds");
+
+        assert!(flat.contains("pub span: super::super::shared::Span,"));
+        assert!(flat.contains("pub t: super::super::shared::Tag,"));
+        assert!(flat.contains("pub opt_t: dbt_asdl::OptEnum<super::super::shared::Tag>,"));
+        assert!(flat.contains("pub tags: dbt_asdl::ArenaList<'t, super::super::shared::Tag>,"));
+        assert!(flat.contains("pub n: super::super::arena::Note<'t>,"));
+        assert!(
+            flat.contains("pub notes: dbt_asdl::ArenaList<'t, super::super::arena::Note<'t>>,")
+        );
+        assert!(flat.contains("pub target: dbt_asdl::PortRef<'t, super::port::Expr>,"));
+        assert!(
+            flat.contains("std::mem::size_of::<super::super::arena::item::WithPorts<'static>>()")
+        );
+        assert!(!flat.contains("crate::"));
     }
 }

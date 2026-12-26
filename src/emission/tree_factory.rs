@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::asdl::{Constructor, Field, Module};
 use crate::emission::tree_model::{
@@ -9,7 +9,7 @@ use crate::emission::tree_model::{
 };
 use crate::rust::{
     Backend, CodegenError, InfoKind, RustLayout, TypeInfo, builtin_rust_type, camel,
-    is_scalar_builtin, rust_field, rust_type, seq_list_types, uncamel,
+    is_scalar_builtin, is_string_builtin, rust_field, rust_type, seq_list_types, uncamel,
 };
 
 pub(crate) struct TreeContexts {
@@ -145,6 +145,44 @@ fn partial_eq_cond(fields: &[&Field]) -> Option<String> {
     )
 }
 
+fn is_defaultable_field(
+    f: &Field,
+    infos: &HashMap<String, TypeInfo>,
+    visiting: &mut HashSet<String>,
+) -> bool {
+    if f.seq || f.opt || f.ty == "bool" {
+        return true;
+    }
+    let Some(info) = infos.get(&f.ty) else {
+        return false;
+    };
+    if info.kind != InfoKind::Product || !info.plain || visiting.contains(&f.ty) {
+        return false;
+    }
+    visiting.insert(f.ty.clone());
+    let res = info
+        .attributes
+        .iter()
+        .chain(info.fields.iter())
+        .all(|sub| is_defaultable_field(sub, infos, visiting));
+    visiting.remove(&f.ty);
+    res
+}
+
+fn is_defaultable_record(fields: &[&Field], infos: &HashMap<String, TypeInfo>) -> bool {
+    fields
+        .iter()
+        .all(|f| is_defaultable_field(f, infos, &mut HashSet::new()))
+}
+
+fn arena_param_name(fields: &[BackendFieldModel]) -> &'static str {
+    if fields.iter().any(|f| f.rust_name == "arena") {
+        "__arena"
+    } else {
+        "arena"
+    }
+}
+
 fn build_attr_setters(
     info: &TypeInfo,
     infos: &HashMap<String, TypeInfo>,
@@ -170,15 +208,19 @@ fn build_shared_product(
     let attrs = &info.attributes;
     let data = data_attrs(info);
     let custom_partial_eq = data != *attrs;
+    let all: Vec<&Field> = attrs.iter().chain(info.fields.iter()).collect();
     let mut derives = vec!["Copy", "Clone", "Debug"];
     if !custom_partial_eq {
         derives.extend(["PartialEq", "Eq"]);
     } else {
         derives.push("Eq");
     }
+    if is_defaultable_record(&all, infos) {
+        derives.push("Default");
+    }
 
     let mut fields = Vec::new();
-    for f in attrs.iter().chain(info.fields.iter()) {
+    for f in &all {
         fields.push(StructFieldModel {
             rust_name: rust_field(field_name(f)),
             ty: rust_type(f, infos, "", Backend::Arena)?,
@@ -186,10 +228,13 @@ fn build_shared_product(
     }
 
     let own: Vec<&Field> = data.iter().chain(info.fields.iter()).collect();
+    let too_many_args = fields.len() > 7;
     Ok(SharedItemModel::Product {
         rust_name: info.rust.clone(),
+        repr_c: true,
         derives,
         fields,
+        too_many_args,
         custom_partial_eq,
         partial_eq_cond: custom_partial_eq.then(|| partial_eq_cond(&own)).flatten(),
         attr_setters: build_attr_setters(info, infos, Backend::Arena)?,
@@ -204,6 +249,7 @@ fn build_backend_product(
     let attrs = &info.attributes;
     let data = data_attrs(info);
     let custom_partial_eq = data != *attrs;
+    let all: Vec<&Field> = attrs.iter().chain(info.fields.iter()).collect();
     let tp = if backend == Backend::Arena {
         info.tp()
     } else {
@@ -224,23 +270,39 @@ fn build_backend_product(
     } else {
         derives.push("Eq");
     }
+    if is_defaultable_record(&all, infos) {
+        derives.push("Default");
+    }
 
     let mut fields = Vec::new();
-    for f in attrs.iter().chain(info.fields.iter()) {
+    let mut to_arena_uses_arena = info.compound();
+    for f in &all {
+        let ty = rust_type(f, infos, "", backend)?;
+        to_arena_uses_arena |= field_to_arena_uses_arena(f, infos);
         fields.push(BackendFieldModel {
             rust_name: rust_field(field_name(f)),
-            ty: rust_type(f, infos, "", backend)?,
+            param_ty: ty.clone(),
+            ty,
             to_owned_expr: to_owned_expr(f, infos),
+            to_arena_expr: to_arena_expr(f, infos),
         });
     }
 
     let own: Vec<&Field> = data.iter().chain(info.fields.iter()).collect();
+    let arena_param = arena_param_name(&fields);
+    let too_many_args = (fields.len() + usize::from(info.compound())) > 7;
     Ok(BackendItemModel::Product {
         name: info.name.clone(),
         rust_name: info.rust.clone(),
         tp,
+        arena_tp: info.tp(),
+        compound: info.compound(),
+        repr_c: backend == Backend::Arena,
         derives,
         fields,
+        arena_param,
+        too_many_args,
+        to_arena_uses_arena,
         custom_partial_eq,
         partial_eq_cond: custom_partial_eq.then(|| partial_eq_cond(&own)).flatten(),
         attr_setters: build_attr_setters(info, infos, backend)?,
@@ -254,10 +316,10 @@ fn payload_tp(
 ) -> &'static str {
     let arena = attrs.iter().chain(ctor.fields.iter()).any(|f| {
         f.seq
-            || f.ty == "string"
-            || infos
-                .get(&f.ty)
-                .is_some_and(|info| info.compound() || info.arena)
+            || is_string_builtin(&f.ty)
+            || infos.get(&f.ty).is_some_and(|info| {
+                info.compound() || info.arena || (f.opt && info.kind == InfoKind::Product)
+            })
     });
     if arena { "<'a>" } else { "" }
 }
@@ -266,7 +328,7 @@ fn is_copy_field(f: &Field, infos: &HashMap<String, TypeInfo>) -> bool {
     if f.seq {
         return false;
     }
-    if builtin_rust_type(&f.ty).is_some() {
+    if f.opt || builtin_rust_type(&f.ty).is_some() {
         return true;
     }
     let Some(info) = infos.get(&f.ty) else {
@@ -294,13 +356,13 @@ fn build_backend_sum(
     for c in &info.constructors {
         let all: Vec<&Field> = attrs.iter().chain(c.fields.iter()).collect();
         let has_payload = !all.is_empty();
+        let arena_tp = payload_tp(attrs, c, infos);
         let (ctp, mut derives) = if backend == Backend::Arena {
-            let ctp = payload_tp(attrs, c, infos);
             let mut derives = Vec::new();
             if all.iter().all(|f| is_copy_field(f, infos)) {
                 derives.extend(["Clone", "Copy"]);
             }
-            (ctp, derives)
+            (arena_tp, derives)
         } else {
             ("", vec!["Clone"])
         };
@@ -310,24 +372,41 @@ fn build_backend_sum(
         } else {
             derives.push("Eq");
         }
+        if has_payload && is_defaultable_record(&all, infos) {
+            derives.push("Default");
+        }
 
         let mut fields = Vec::new();
+        let mut to_arena_uses_arena = false;
         for f in &all {
+            to_arena_uses_arena |= field_to_arena_uses_arena(f, infos);
             fields.push(BackendFieldModel {
                 rust_name: rust_field(field_name(f)),
                 ty: rust_type(f, infos, "super::", backend)?,
+                param_ty: rust_type(f, infos, "", backend)?,
                 to_owned_expr: to_owned_expr(f, infos),
+                to_arena_expr: to_arena_expr(f, infos),
             });
         }
 
+        let rust_name = camel(&c.name);
+        let method_name = rust_field(&uncamel(&rust_name));
+        let arena_param = arena_param_name(&fields);
+        let too_many_args = (fields.len() + 1) > 7;
         let own: Vec<&Field> = data.iter().chain(c.fields.iter()).collect();
         ctors.push(BackendCtorModel {
             name: c.name.clone(),
-            rust_name: camel(&c.name),
+            rust_name,
+            method_name,
             tp: ctp,
+            arena_tp,
+            repr_c: backend == Backend::Arena,
             has_payload,
             derives,
             fields,
+            arena_param,
+            too_many_args,
+            to_arena_uses_arena,
             custom_partial_eq,
             partial_eq_cond: custom_partial_eq.then(|| partial_eq_cond(&own)).flatten(),
         });
@@ -348,8 +427,8 @@ fn to_owned_expr(f: &Field, infos: &HashMap<String, TypeInfo>) -> String {
     let name = format!("self.{}", rust_field(field_name(f)));
     let per_backend = info.is_some_and(|i| i.kind != InfoKind::SimpleSum && !i.shared);
     if f.seq {
-        if f.ty == "string" {
-            return format!("{name}.iter().map(|x| (*x).into()).collect()");
+        if is_string_builtin(&f.ty) {
+            return format!("{name}.iter().map(|x| x.as_str().into()).collect()");
         }
         if per_backend {
             return format!("{name}.iter().map(|x| (*x).to_owned()).collect()");
@@ -357,25 +436,97 @@ fn to_owned_expr(f: &Field, infos: &HashMap<String, TypeInfo>) -> String {
         return format!("{name}.iter().copied().collect()");
     }
     if f.opt {
-        if f.ty == "string" {
-            return format!("{name}.map(|s| s.into())");
+        if is_string_builtin(&f.ty) {
+            return format!("{name}.as_str().map(Into::into)");
+        }
+        if is_scalar_builtin(&f.ty) || info.is_some_and(|i| i.kind == InfoKind::SimpleSum) {
+            return format!("{name}.get()");
+        }
+        if info.is_some_and(|i| i.shared) {
+            return format!("{name}.copied()");
         }
         if per_backend {
             if info.unwrap().compound() {
                 return format!("{name}.map(|x| Box::new(x.to_owned()))");
             }
-            return format!("{name}.as_ref().map(|x| x.to_owned())");
+            return format!("{name}.map(|x| x.to_owned())");
         }
         return name;
     }
-    if f.ty == "string" {
-        return format!("{name}.into()");
+    if is_string_builtin(&f.ty) {
+        return format!("{name}.as_str().into()");
     }
     if per_backend {
         if info.unwrap().compound() {
             return format!("Box::new({name}.to_owned())");
         }
         return format!("{name}.to_owned()");
+    }
+    name
+}
+
+fn field_to_arena_uses_arena(f: &Field, infos: &HashMap<String, TypeInfo>) -> bool {
+    if f.seq || is_string_builtin(&f.ty) {
+        return true;
+    }
+    let Some(info) = infos.get(&f.ty) else {
+        return false;
+    };
+    if f.opt {
+        return info.kind != InfoKind::SimpleSum;
+    }
+    info.kind != InfoKind::SimpleSum && !info.shared
+}
+
+fn to_arena_expr(f: &Field, infos: &HashMap<String, TypeInfo>) -> String {
+    let info = infos.get(&f.ty);
+    let name = format!("self.{}", rust_field(field_name(f)));
+    let per_backend = info.is_some_and(|i| i.kind != InfoKind::SimpleSum && !i.shared);
+    if f.seq {
+        if is_string_builtin(&f.ty) {
+            return format!(
+                "dbt_asdl::ArenaList::from_iter_in({name}.iter().map(|s| arena.alloc_str(s)), arena)"
+            );
+        }
+        if per_backend {
+            return format!(
+                "dbt_asdl::ArenaList::from_iter_in({name}.iter().map(|x| x.to_arena(arena)), arena)"
+            );
+        }
+        return format!("dbt_asdl::ArenaList::from_slice_in(&{name}, arena)");
+    }
+    if f.opt {
+        if is_string_builtin(&f.ty) {
+            return format!(
+                "dbt_asdl::OptStr::from({name}.as_deref().map(|s| arena.alloc_str(s)))"
+            );
+        }
+        match f.ty.as_str() {
+            "bool" => return format!("dbt_asdl::OptBool::from({name})"),
+            "byte" => return format!("dbt_asdl::OptByte::from({name})"),
+            "int" => return format!("dbt_asdl::OptInt::from({name})"),
+            "long" => return format!("dbt_asdl::OptLong::from({name})"),
+            _ => {}
+        }
+        if info.is_some_and(|i| i.kind == InfoKind::SimpleSum) {
+            return format!("dbt_asdl::OptEnum::from({name})");
+        }
+        if info.is_some_and(|i| i.shared) {
+            return format!("{name}.map(|x| &*arena.alloc(x))");
+        }
+        if per_backend {
+            if info.unwrap().compound() {
+                return format!("{name}.as_deref().map(|x| x.to_arena(arena))");
+            }
+            return format!("{name}.as_ref().map(|x| &*arena.alloc(x.to_arena(arena)))");
+        }
+        return name;
+    }
+    if is_string_builtin(&f.ty) {
+        return format!("arena.alloc_str(&{name})");
+    }
+    if per_backend {
+        return format!("{name}.to_arena(arena)");
     }
     name
 }
@@ -391,10 +542,7 @@ fn accessor_bodies(
     let shared = info.is_none_or(|i| i.kind == InfoKind::SimpleSum || i.shared);
 
     if f.seq {
-        if f.ty == "identifier" {
-            return ("dbt_asdl::IdentList<'a>".to_string(), format!("&{b}"), format!("&{b}"));
-        }
-        if f.ty == "string" {
+        if is_string_builtin(&f.ty) {
             return (
                 "dbt_asdl::StringList<'a>".to_string(),
                 format!("dbt_asdl::StringList::Owned(&{b})"),
@@ -415,15 +563,19 @@ fn accessor_bodies(
         );
     }
     if f.opt {
-        if f.ty == "identifier" {
-            return ("Option<dbt_asdl::Identifier>".to_string(), b.clone(), b);
+        if is_string_builtin(&f.ty) {
+            return (
+                "Option<&'a str>".to_string(),
+                format!("{b}.as_deref()"),
+                format!("{b}.as_str()"),
+            );
         }
-        if f.ty == "string" {
-            return ("Option<&'a str>".to_string(), format!("{b}.as_deref()"), b);
-        }
-        if is_scalar_builtin(&f.ty) || shared {
+        if is_scalar_builtin(&f.ty) || info.is_some_and(|i| i.kind == InfoKind::SimpleSum) {
             let inner = builtin_rust_type(&f.ty).unwrap_or(r);
-            return (format!("Option<{inner}>"), b.clone(), b);
+            return (format!("Option<{inner}>"), b.clone(), format!("{b}.get()"));
+        }
+        if info.is_some_and(|i| i.shared) {
+            return (format!("Option<{r}>"), b.clone(), format!("{b}.copied()"));
         }
         if info.unwrap().compound() {
             return (
@@ -435,14 +587,11 @@ fn accessor_bodies(
         return (
             format!("Option<{r}Ref<'a>>"),
             format!("{b}.as_ref().map({r}Ref::Owned)"),
-            format!("{b}.as_ref().map({r}Ref::Arena)"),
+            format!("{b}.map({r}Ref::Arena)"),
         );
     }
-    if f.ty == "identifier" {
-        return ("dbt_asdl::Identifier".to_string(), b.clone(), b);
-    }
-    if f.ty == "string" {
-        return ("&'a str".to_string(), format!("&{b}"), b);
+    if is_string_builtin(&f.ty) {
+        return ("&'a str".to_string(), format!("&{b}"), format!("{b}.as_str()"));
     }
     if is_scalar_builtin(&f.ty) || shared {
         let ret = builtin_rust_type(&f.ty).unwrap_or(r).to_string();
@@ -486,11 +635,12 @@ fn build_shared_product_getters(
         .into_iter()
         .map(|f| {
             let fname = field_name(f);
-            let (ret_ty, _, _) = accessor_bodies(f, infos, "self");
+            let (ret_ty, _, expr) = accessor_bodies(f, infos, "self");
             SharedGetterModel {
                 name: fname.to_string(),
                 rust_name: rust_field(fname),
                 ret_ty,
+                expr,
             }
         })
         .collect();

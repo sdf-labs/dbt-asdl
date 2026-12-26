@@ -11,8 +11,10 @@ pub(crate) struct SharedFileContext {
 pub(crate) enum SharedItemModel {
     Product {
         rust_name: String,
+        repr_c: bool,
         derives: Vec<&'static str>,
         fields: Vec<StructFieldModel>,
+        too_many_args: bool,
         custom_partial_eq: bool,
         partial_eq_cond: Option<String>,
         attr_setters: Vec<AttrSetterModel>,
@@ -50,8 +52,14 @@ pub(crate) enum BackendItemModel {
         name: String,
         rust_name: String,
         tp: &'static str,
+        arena_tp: &'static str,
+        compound: bool,
+        repr_c: bool,
         derives: Vec<&'static str>,
         fields: Vec<BackendFieldModel>,
+        arena_param: &'static str,
+        too_many_args: bool,
+        to_arena_uses_arena: bool,
         custom_partial_eq: bool,
         partial_eq_cond: Option<String>,
         attr_setters: Vec<AttrSetterModel>,
@@ -70,17 +78,25 @@ pub(crate) enum BackendItemModel {
 pub(crate) struct BackendFieldModel {
     pub(crate) rust_name: String,
     pub(crate) ty: String,
+    pub(crate) param_ty: String,
     pub(crate) to_owned_expr: String,
+    pub(crate) to_arena_expr: String,
 }
 
 #[derive(Debug, Serialize)]
 pub(crate) struct BackendCtorModel {
     pub(crate) name: String,
     pub(crate) rust_name: String,
+    pub(crate) method_name: String,
     pub(crate) tp: &'static str,
+    pub(crate) arena_tp: &'static str,
+    pub(crate) repr_c: bool,
     pub(crate) has_payload: bool,
     pub(crate) derives: Vec<&'static str>,
     pub(crate) fields: Vec<BackendFieldModel>,
+    pub(crate) arena_param: &'static str,
+    pub(crate) too_many_args: bool,
+    pub(crate) to_arena_uses_arena: bool,
     pub(crate) custom_partial_eq: bool,
     pub(crate) partial_eq_cond: Option<String>,
 }
@@ -122,6 +138,7 @@ pub(crate) struct SharedGetterModel {
     pub(crate) name: String,
     pub(crate) rust_name: String,
     pub(crate) ret_ty: String,
+    pub(crate) expr: String,
 }
 
 #[derive(Debug, Serialize)]

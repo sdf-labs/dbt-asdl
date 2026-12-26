@@ -1,6 +1,7 @@
 #include <dbt_asdl/flat_runtime.hpp>
 #include "gen_flat.hpp"
 
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -12,20 +13,97 @@ namespace {
 using namespace dbt_asdl;
 using namespace mini_sql;
 
-static_assert(sizeof(CodeLocation) == 16 && alignof(CodeLocation) == alignof(int64_t));
-static_assert(sizeof(Span) == 8 && alignof(Span) == 4);
-static_assert(sizeof(data_type::Int) == 8 && alignof(data_type::Int) == 4);
-static_assert(sizeof(data_type::Bool) == 8 && alignof(data_type::Bool) == 4);
-static_assert(sizeof(literal::Number) == 12 && alignof(literal::Number) == 4);
-static_assert(sizeof(literal::String) == 12 && alignof(literal::String) == 4);
-static_assert(sizeof(literal::Null) == 4 && alignof(literal::Null) == 4);
-static_assert(sizeof(WhenThen) == 12 && alignof(WhenThen) == 4);
-static_assert(sizeof(expr::Identifier) == 12 && alignof(expr::Identifier) == 4);
-static_assert(sizeof(expr::Literal) == 8 && alignof(expr::Literal) == 4);
-static_assert(sizeof(expr::BinaryOp) == 16 && alignof(expr::BinaryOp) == 4);
-static_assert(sizeof(expr::Case) == 20 && alignof(expr::Case) == 4);
-static_assert(sizeof(expr::Cast) == 36 && alignof(expr::Cast) == 4);
-static_assert(sizeof(File) == 16 && alignof(File) == 4);
+static_assert(
+    sizeof(void*) != 8 ||
+    (sizeof(CodeLocation) == 16 && alignof(CodeLocation) == 8 &&
+     offsetof(CodeLocation, lineno) == 0 && offsetof(CodeLocation, col_offset) == 4 &&
+     offsetof(CodeLocation, index) == 8)
+);
+static_assert(
+    sizeof(void*) != 8 ||
+    (sizeof(Span) == 32 && alignof(Span) == 8 && offsetof(Span, start) == 0 &&
+     offsetof(Span, end) == 16)
+);
+static_assert(
+    sizeof(void*) != 8 ||
+    (sizeof(data_type::Int) == 40 && alignof(data_type::Int) == 8 &&
+     offsetof(data_type::Int, span) == 0 && offsetof(data_type::Int, nullable) == 32 &&
+     offsetof(data_type::Int, unsigned_) == 33 && offsetof(data_type::Int, width) == 34)
+);
+static_assert(
+    sizeof(void*) != 8 ||
+    (sizeof(data_type::Bool) == 40 && alignof(data_type::Bool) == 8 &&
+     offsetof(data_type::Bool, span) == 0 && offsetof(data_type::Bool, nullable) == 32)
+);
+static_assert(
+    sizeof(void*) != 8 ||
+    (sizeof(DataType) == 16 && alignof(DataType) == 8 && offsetof(DataType, tag) == 0 &&
+     offsetof(DataType, payload) == 8)
+);
+static_assert(
+    sizeof(void*) != 8 ||
+    (sizeof(literal::Number) == 48 && alignof(literal::Number) == 8 &&
+     offsetof(literal::Number, span) == 0 && offsetof(literal::Number, text) == 32)
+);
+static_assert(
+    sizeof(void*) != 8 ||
+    (sizeof(literal::String) == 48 && alignof(literal::String) == 8 &&
+     offsetof(literal::String, span) == 0 && offsetof(literal::String, value) == 32)
+);
+static_assert(
+    sizeof(void*) != 8 ||
+    (sizeof(literal::Null) == 32 && alignof(literal::Null) == 8 &&
+     offsetof(literal::Null, span) == 0)
+);
+static_assert(
+    sizeof(void*) != 8 ||
+    (sizeof(Literal) == 16 && alignof(Literal) == 8 && offsetof(Literal, tag) == 0 &&
+     offsetof(Literal, payload) == 8)
+);
+static_assert(
+    sizeof(void*) != 8 ||
+    (sizeof(WhenThen) == 24 && alignof(WhenThen) == 8 && offsetof(WhenThen, when) == 0 &&
+     offsetof(WhenThen, then) == 8 && offsetof(WhenThen, op) == 16)
+);
+static_assert(
+    sizeof(void*) != 8 ||
+    (sizeof(expr::Identifier) == 88 && alignof(expr::Identifier) == 8 &&
+     offsetof(expr::Identifier, span) == 0 && offsetof(expr::Identifier, parts) == 32)
+);
+static_assert(
+    sizeof(void*) != 8 ||
+    (sizeof(expr::Literal) == 40 && alignof(expr::Literal) == 8 &&
+     offsetof(expr::Literal, span) == 0 && offsetof(expr::Literal, value) == 32)
+);
+static_assert(
+    sizeof(void*) != 8 ||
+    (sizeof(expr::BinaryOp) == 56 && alignof(expr::BinaryOp) == 8 &&
+     offsetof(expr::BinaryOp, span) == 0 && offsetof(expr::BinaryOp, left) == 32 &&
+     offsetof(expr::BinaryOp, op) == 40 && offsetof(expr::BinaryOp, right) == 48)
+);
+static_assert(
+    sizeof(void*) != 8 ||
+    (sizeof(expr::Case) == 80 && alignof(expr::Case) == 8 &&
+     offsetof(expr::Case, span) == 0 && offsetof(expr::Case, operand) == 32 &&
+     offsetof(expr::Case, cases) == 40 && offsetof(expr::Case, else_) == 72)
+);
+static_assert(
+    sizeof(void*) != 8 ||
+    (sizeof(expr::Cast) == 144 && alignof(expr::Cast) == 8 &&
+     offsetof(expr::Cast, span) == 0 && offsetof(expr::Cast, e) == 32 &&
+     offsetof(expr::Cast, to) == 40 && offsetof(expr::Cast, notes) == 48 &&
+     offsetof(expr::Cast, flags) == 104 && offsetof(expr::Cast, ops) == 128)
+);
+static_assert(
+    sizeof(void*) != 8 ||
+    (sizeof(Expr) == 16 && alignof(Expr) == 8 && offsetof(Expr, tag) == 0 &&
+     offsetof(Expr, payload) == 8)
+);
+static_assert(
+    sizeof(void*) != 8 ||
+    (sizeof(File) == 136 && alignof(File) == 8 && offsetof(File, exprs) == 0 &&
+     offsetof(File, spans) == 32)
+);
 
 std::optional<Node> child_node(Node node, std::string_view field_name) {
     auto v = node.field(field_name);
@@ -128,123 +206,119 @@ void walk_node_recursive(Node node, WalkStats& stats) {
     }
 }
 
-
-void walk_code_location_typed(const CodeLocation* loc, WalkStats& stats) {
+void walk_code_location_direct(const CodeLocation& loc, WalkStats& stats) {
     stats.node_count += 1;
-    if (auto idx = loc->index.get()) {
+    if (auto idx = loc.index.get()) {
         stats.location_index_sum += *idx;
     }
 }
 
-void walk_span_typed(TreeView tree, const Span* sp, WalkStats& stats) {
+void walk_span_direct(const Span& sp, WalkStats& stats) {
     stats.node_count += 1;
-    walk_code_location_typed(as_code_location(tree, sp->start), stats);
-    walk_code_location_typed(as_code_location(tree, sp->end), stats);
+    walk_code_location_direct(sp.start, stats);
+    walk_code_location_direct(sp.end, stats);
 }
 
-void walk_data_type_typed(TreeView tree, DataTypeView dt, WalkStats& stats) {
+void walk_data_type_direct(const DataType* dt, WalkStats& stats) {
     stats.node_count += 1;
-    switch (*dt.tag()) {
+    switch (dt->tag) {
         case DataTypeTag::Int:
-            walk_span_typed(tree, as_span(tree, dt.as_int()->span), stats);
+            walk_span_direct(dt->as_int()->span, stats);
             break;
         case DataTypeTag::Bool:
-            walk_span_typed(tree, as_span(tree, dt.as_bool()->span), stats);
+            walk_span_direct(dt->as_bool()->span, stats);
             break;
     }
 }
 
-void walk_literal_typed(TreeView tree, LiteralView lit, WalkStats& stats) {
+void walk_literal_direct(const Literal* lit, WalkStats& stats) {
     stats.node_count += 1;
-    switch (*lit.tag()) {
+    switch (lit->tag) {
         case LiteralTag::Number: {
-            const literal::Number* r = lit.as_number();
-            walk_span_typed(tree, as_span(tree, r->span), stats);
-            std::string s(*tree.str(r->text));
+            const literal::Number* r = lit->as_number();
+            walk_span_direct(r->span, stats);
+            std::string s(r->text.as_view());
             stats.number_sum += std::strtoll(s.c_str(), nullptr, 10);
             break;
         }
         case LiteralTag::String:
-            walk_span_typed(tree, as_span(tree, lit.as_string()->span), stats);
+            walk_span_direct(lit->as_string()->span, stats);
             break;
         case LiteralTag::Null:
-            walk_span_typed(tree, as_span(tree, lit.as_null()->span), stats);
+            walk_span_direct(lit->as_null()->span, stats);
             break;
     }
 }
 
-void walk_expr_typed(TreeView tree, ExprView e, WalkStats& stats);
+void walk_expr_direct(const Expr* e, WalkStats& stats);
 
-void walk_when_then_typed(TreeView tree, const WhenThen* wt, WalkStats& stats) {
+void walk_when_then_direct(const WhenThen* wt, WalkStats& stats) {
     stats.node_count += 1;
     stats.when_then_count += 1;
-    walk_expr_typed(tree, *as_expr(tree, wt->when), stats);
-    walk_expr_typed(tree, *as_expr(tree, wt->then), stats);
+    walk_expr_direct(wt->when, stats);
+    walk_expr_direct(wt->then, stats);
 }
 
-void walk_expr_typed(TreeView tree, ExprView e, WalkStats& stats) {
+void walk_expr_direct(const Expr* e, WalkStats& stats) {
     stats.node_count += 1;
-    switch (*e.tag()) {
+    switch (e->tag) {
         case ExprTag::Identifier: {
-            const expr::Identifier* r = e.as_identifier();
-            walk_span_typed(tree, as_span(tree, r->span), stats);
-            stats.ident_part_count += static_cast<uint32_t>(tree.seq("identifier", r->parts)->len());
+            const expr::Identifier* r = e->as_identifier();
+            walk_span_direct(r->span, stats);
+            stats.ident_part_count += static_cast<uint32_t>(r->parts.len());
             break;
         }
         case ExprTag::Literal: {
-            const expr::Literal* r = e.as_literal();
-            walk_span_typed(tree, as_span(tree, r->span), stats);
-            walk_literal_typed(tree, *as_literal(tree, r->value), stats);
+            const expr::Literal* r = e->as_literal();
+            walk_span_direct(r->span, stats);
+            walk_literal_direct(r->value, stats);
             break;
         }
         case ExprTag::BinaryOp: {
             stats.binary_op_count += 1;
-            const expr::BinaryOp* r = e.as_binary_op();
-            walk_span_typed(tree, as_span(tree, r->span), stats);
-            walk_expr_typed(tree, *as_expr(tree, r->left), stats);
-            walk_expr_typed(tree, *as_expr(tree, r->right), stats);
+            const expr::BinaryOp* r = e->as_binary_op();
+            walk_span_direct(r->span, stats);
+            walk_expr_direct(r->left, stats);
+            walk_expr_direct(r->right, stats);
             break;
         }
         case ExprTag::Case: {
-            const expr::Case* r = e.as_case();
-            walk_span_typed(tree, as_span(tree, r->span), stats);
-            if (auto op = as_expr(tree, r->operand)) {
-                walk_expr_typed(tree, *op, stats);
+            const expr::Case* r = e->as_case();
+            walk_span_direct(r->span, stats);
+            if (r->operand != nullptr) {
+                walk_expr_direct(r->operand, stats);
             }
-            SeqView cases = *tree.seq("when_then", r->cases);
-            for (Value item : cases) {
-                walk_when_then_typed(tree, as_when_then(*item.as_node()), stats);
+            for (const WhenThen* wt : r->cases) {
+                walk_when_then_direct(wt, stats);
             }
-            if (auto el = as_expr(tree, r->else_)) {
-                walk_expr_typed(tree, *el, stats);
+            if (r->else_ != nullptr) {
+                walk_expr_direct(r->else_, stats);
             }
             break;
         }
         case ExprTag::Cast: {
             stats.cast_count += 1;
-            const expr::Cast* r = e.as_cast();
-            walk_span_typed(tree, as_span(tree, r->span), stats);
-            walk_expr_typed(tree, *as_expr(tree, r->e), stats);
-            walk_data_type_typed(tree, *as_data_type(tree, r->to), stats);
-            stats.note_count += static_cast<uint32_t>(tree.seq("string", r->notes)->len());
-            for (Value item : *tree.seq("int", r->flags)) {
-                stats.cast_flag_sum += *item.as_int();
+            const expr::Cast* r = e->as_cast();
+            walk_span_direct(r->span, stats);
+            walk_expr_direct(r->e, stats);
+            walk_data_type_direct(r->to, stats);
+            stats.note_count += static_cast<uint32_t>(r->notes.len());
+            for (int32_t flag : r->flags) {
+                stats.cast_flag_sum += flag;
             }
-            stats.cast_op_count += static_cast<uint32_t>(tree.seq("bin_op", r->ops)->len());
+            stats.cast_op_count += static_cast<uint32_t>(r->ops.len());
             break;
         }
     }
 }
 
-void walk_file_typed(TreeView tree, const File* f, WalkStats& stats) {
+void walk_file_direct(const File* f, WalkStats& stats) {
     stats.node_count += 1;
-    SeqView exprs = *tree.seq("expr", f->exprs);
-    for (Value item : exprs) {
-        walk_expr_typed(tree, *as_expr(*item.as_node()), stats);
+    for (const Expr* e : f->exprs) {
+        walk_expr_direct(e, stats);
     }
-    SeqView spans = *tree.seq("span", f->spans);
-    for (Value item : spans) {
-        walk_span_typed(tree, as_span(*item.as_node()), stats);
+    for (const Span& sp : f->spans) {
+        walk_span_direct(sp, stats);
     }
 }
 
@@ -279,7 +353,57 @@ struct CppWalkSummary {
     uint32_t when_then_count;
     uint32_t note_count;
     int64_t location_index_sum;
+    int64_t cast_flag_sum;
+    uint32_t cast_op_count;
 };
+
+struct CppLayoutMetrics {
+    size_t code_location_size;
+    size_t span_size;
+    size_t data_type_int_size;
+    size_t data_type_bool_size;
+    size_t data_type_size;
+    size_t literal_number_size;
+    size_t literal_string_size;
+    size_t literal_null_size;
+    size_t literal_size;
+    size_t when_then_size;
+    size_t expr_identifier_size;
+    size_t expr_literal_size;
+    size_t expr_binary_op_size;
+    size_t expr_case_size;
+    size_t expr_cast_size;
+    size_t expr_size;
+    size_t file_size;
+    size_t cast_notes_off;
+    size_t cast_flags_off;
+    size_t cast_ops_off;
+    size_t file_spans_off;
+};
+
+void cpp_fill_layout_metrics(CppLayoutMetrics* out) {
+    out->code_location_size = sizeof(CodeLocation);
+    out->span_size = sizeof(Span);
+    out->data_type_int_size = sizeof(data_type::Int);
+    out->data_type_bool_size = sizeof(data_type::Bool);
+    out->data_type_size = sizeof(DataType);
+    out->literal_number_size = sizeof(literal::Number);
+    out->literal_string_size = sizeof(literal::String);
+    out->literal_null_size = sizeof(literal::Null);
+    out->literal_size = sizeof(Literal);
+    out->when_then_size = sizeof(WhenThen);
+    out->expr_identifier_size = sizeof(expr::Identifier);
+    out->expr_literal_size = sizeof(expr::Literal);
+    out->expr_binary_op_size = sizeof(expr::BinaryOp);
+    out->expr_case_size = sizeof(expr::Case);
+    out->expr_cast_size = sizeof(expr::Cast);
+    out->expr_size = sizeof(Expr);
+    out->file_size = sizeof(File);
+    out->cast_notes_off = offsetof(expr::Cast, notes);
+    out->cast_flags_off = offsetof(expr::Cast, flags);
+    out->cast_ops_off = offsetof(expr::Cast, ops);
+    out->file_spans_off = offsetof(File, spans);
+}
 
 int32_t cpp_inspect_mini_sql_tree(
     FlatTree* raw,
@@ -305,21 +429,23 @@ int32_t cpp_inspect_mini_sql_tree(
     out->abi_version = tree.abi_version();
     out->schema_hash = tree.schema_hash();
 
-    Node root = tree.root();
-    if (root.type_name() != "file" || root.kind().has_value() || root.kind_id().has_value()) {
+    const File* fast_file = as_file(tree);
+    if (fast_file == nullptr || as_expr(tree) != nullptr) {
         return 3;
     }
-    if (root.field("nonexistent").has_value()) {
+
+    Node root = tree.root();
+    if (root.type_name() != "file" || root.kind().has_value() || root.kind_id().has_value()) {
         return 4;
     }
-    if (as_when_then(root) != nullptr) {
+    if (root.field("nonexistent").has_value()) {
         return 5;
     }
-    if (as_data_type(root).has_value()) {
+    if (as_when_then(root) != nullptr || as_data_type(root).has_value()) {
         return 6;
     }
     const File* file_rec = as_file(root);
-    if (file_rec == nullptr || root.fields().len() != 2 || !root.field_at(0).has_value() ||
+    if (file_rec != fast_file || root.fields().len() != 2 || !root.field_at(0).has_value() ||
         root.field_at(2).has_value()) {
         return 7;
     }
@@ -329,7 +455,7 @@ int32_t cpp_inspect_mini_sql_tree(
         return 8;
     }
     SeqView exprs = *exprs_val->as_seq();
-    if (exprs.is_empty() || exprs.len() != 2 || file_rec->exprs.len != 2 ||
+    if (exprs.is_empty() || exprs.len() != 2 || fast_file->exprs.len() != 2 ||
         exprs.get(2).has_value()) {
         return 9;
     }
@@ -338,47 +464,58 @@ int32_t cpp_inspect_mini_sql_tree(
     }
     out->expr_count = static_cast<uint32_t>(exprs.len());
 
-    auto cast0_opt = exprs[0].as_node();
-    if (!cast0_opt) {
+    const Expr* fast_cast0 = fast_file->exprs[0];
+    if (fast_cast0->tag != ExprTag::Cast || fast_cast0->as_identifier() != nullptr) {
         return 11;
     }
-    Node cast0 = *cast0_opt;
-    auto cast0_view = as_expr(cast0);
-    if (!cast0_view || cast0_view->tag() != ExprTag::Cast || cast0.kind() != "Cast") {
+    const expr::Cast* cast0_direct = fast_cast0->as_cast();
+    if (cast0_direct == nullptr) {
         return 12;
     }
-    const expr::Cast* cast0_rec = cast0_view->as_cast();
-    if (cast0_rec == nullptr || cast0.kind_id() != tree.kind_by_name("Cast") ||
-        tree.kind_by_name("NoSuchCtor").has_value()) {
+
+    Node cast0 = *exprs[0].as_node();
+    auto cast0_view = as_expr(cast0);
+    if (!cast0_view || cast0_view->tag() != ExprTag::Cast || cast0.kind() != "Cast") {
         return 13;
     }
-
-    auto notes_seq = tree.seq("string", cast0_rec->notes);
-    if (!notes_seq) {
+    const expr::Cast* cast0_rec = cast0_view->as_cast();
+    if (cast0_rec != cast0_direct || cast0.kind_id() != tree.kind_by_name("Cast") ||
+        tree.kind_by_name("NoSuchCtor").has_value()) {
         return 14;
     }
-    std::vector<std::string_view> note_strs;
-    for (Value v : *notes_seq) {
-        auto s = v.as_str();
-        if (!s) {
-            return 15;
+
+    if (cast0_direct->notes.len() != 2 || cast0_direct->notes[0] != "narrow" ||
+        cast0_direct->notes[1] != "checked") {
+        return 15;
+    }
+    auto notes_seq = cast0.field("notes")->as_seq();
+    if (!notes_seq || notes_seq->len() != 2 || notes_seq->get(0)->as_str() != "narrow" ||
+        notes_seq->get(1)->as_str() != "checked") {
+        return 16;
+    }
+    out->note_count = static_cast<uint32_t>(cast0_direct->notes.len());
+
+    if (cast0_direct->flags.len() < 2 || cast0_direct->flags[0] != 10 ||
+        cast0_direct->flags[1] != 20) {
+        return 17;
+    }
+    auto flags_seq = cast0.field("flags")->as_seq();
+    if (!flags_seq || flags_seq->len() != cast0_direct->flags.len()) {
+        return 18;
+    }
+    for (size_t i = 0; i < flags_seq->len(); ++i) {
+        if (flags_seq->get(i)->as_int() != cast0_direct->flags[i]) {
+            return 19;
         }
-        note_strs.push_back(*s);
-    }
-    if (note_strs.size() != 2 || note_strs[0] != "narrow" || note_strs[1] != "checked") {
-        return 16;
-    }
-    out->note_count = static_cast<uint32_t>(note_strs.size());
-
-    auto flags_seq = tree.seq("int", cast0_rec->flags);
-    if (!flags_seq || flags_seq->len() != 2 || flags_seq->get(0)->as_int() != 10 ||
-        flags_seq->get(1)->as_int() != 20) {
-        return 16;
     }
 
-    auto ops_seq = tree.seq("bin_op", cast0_rec->ops);
+    if (cast0_direct->ops.len() != 2 || cast0_direct->ops[0] != BinOp::Add ||
+        cast0_direct->ops[1] != BinOp::Sub) {
+        return 20;
+    }
+    auto ops_seq = cast0.field("ops")->as_seq();
     if (!ops_seq || ops_seq->len() != 2) {
-        return 16;
+        return 21;
     }
     auto op0 = ops_seq->get(0)->as_simple_sum();
     auto op1 = ops_seq->get(1)->as_simple_sum();
@@ -386,158 +523,121 @@ int32_t cpp_inspect_mini_sql_tree(
         bin_op_from_u8(op1->tag) != BinOp::Sub ||
         tree.simple_variant_name(op0->type_index, op0->tag) != "Add" ||
         tree.simple_variant_name(op1->type_index, op1->tag) != "Sub") {
-        return 16;
+        return 22;
     }
 
-    auto to0_opt = child_node(cast0, "to");
-    if (!to0_opt) {
-        return 17;
-    }
-    Node to0 = *to0_opt;
-    auto dt0_view = as_data_type(tree, cast0_rec->to);
+    Node to0 = *child_node(cast0, "to");
+    auto dt0_view = as_data_type(to0);
     if (!dt0_view || dt0_view->tag() != DataTypeTag::Int || to0.kind() != "Int") {
-        return 18;
+        return 23;
     }
     if (to0.field("nullable")->as_bool() != true ||
         to0.field("unsigned")->as_bool() != false ||
         to0.field("width")->as_byte() != 64) {
-        return 19;
+        return 24;
     }
     if (dt0_view->as_bool() != nullptr) {
-        return 20;
+        return 25;
     }
     const data_type::Int* dt0 = dt0_view->as_int();
-    if (dt0 == nullptr || dt0->span.is_none() || dt0->nullable != 1 ||
-        dt0->unsigned_.get() != false || dt0->width.get() != 64) {
-        return 21;
+    if (dt0 == nullptr || dt0 != cast0_direct->to->as_int() || !dt0->nullable ||
+        dt0->unsigned_.get() != false || dt0->width.get() != 64 ||
+        dt0->span.start.index.get() != 44) {
+        return 26;
     }
-    out->dt0_nullable = dt0->nullable;
+    out->dt0_nullable = static_cast<uint8_t>(dt0->nullable ? 1 : 0);
     out->dt0_unsigned = static_cast<uint8_t>(*dt0->unsigned_.get() ? 1 : 0);
     out->dt0_width = *dt0->width.get();
 
-    auto case_view = as_expr(tree, cast0_rec->e);
-    if (!case_view || case_view->tag() != ExprTag::Case) {
-        return 22;
-    }
-    const expr::Case* case_rec = case_view->as_case();
-    Node case_node = case_view->node();
-
-    auto operand_view = as_expr(tree, case_rec->operand);
-    if (!operand_view || operand_view->tag() != ExprTag::Identifier) {
-        return 23;
-    }
-    const expr::Identifier* ident_rec = operand_view->as_identifier();
-    SeqView parts = *tree.seq("identifier", ident_rec->parts);
-    std::vector<std::string_view> part_strs;
-    for (Value v : parts) {
-        part_strs.push_back(*v.as_str());
-    }
-    if (part_strs.size() != 3 || part_strs[0] != "db" || part_strs[1] != "users" ||
-        part_strs[2] != "id") {
-        return 24;
-    }
-    out->ident_part_count = static_cast<uint32_t>(part_strs.size());
-
-    SeqView cases = *tree.seq("when_then", case_rec->cases);
-    if (cases.len() != 2) {
-        return 25;
-    }
-    out->case_count = static_cast<uint32_t>(cases.len());
-
-    Node wt0 = *cases[0].as_node();
-    if (wt0.type_name() != "when_then" || wt0.kind().has_value()) {
-        return 26;
-    }
-    auto wt0_op = wt0.field("op")->as_simple_sum();
-    if (!wt0_op || tree.simple_variant_name(wt0_op->type_index, wt0_op->tag) != "Add") {
+    const expr::Case* case_rec = cast0_direct->e->as_case();
+    if (case_rec == nullptr || case_rec->operand == nullptr || case_rec->else_ == nullptr) {
         return 27;
     }
-    const WhenThen* wt0_proj = as_when_then(wt0);
-    if (wt0_proj == nullptr || wt0_proj->when.is_none() || wt0_proj->then.is_none() ||
-        bin_op_from_u8(wt0_proj->op) != BinOp::Add) {
+    auto operand_port = tree.opt_port_node(OptPortRef::from_ptr(case_rec->operand), "expr");
+    if (!operand_port || operand_port->kind() != "Identifier") {
         return 28;
     }
 
-    auto when0_view = as_expr(tree, wt0_proj->when);
-    if (!when0_view || when0_view->tag() != ExprTag::BinaryOp) {
+    const expr::Identifier* ident_rec = case_rec->operand->as_identifier();
+    if (ident_rec == nullptr || ident_rec->parts.len() != 3 || ident_rec->parts[0] != "db" ||
+        ident_rec->parts[1] != "users" || ident_rec->parts[2] != "id") {
         return 29;
     }
-    const expr::BinaryOp* bin_rec = when0_view->as_binary_op();
-    if (bin_rec == nullptr || bin_op_from_u8(bin_rec->op) != BinOp::Eq) {
+    auto ident_parts_seq = operand_port->field("parts")->as_seq();
+    if (!ident_parts_seq || ident_parts_seq->get(0)->as_str()->data() != ident_rec->parts[0].ptr) {
         return 30;
     }
-    auto right0_lit_expr = as_expr(tree, bin_rec->right)->as_literal();
-    auto num_lit_view = as_literal(tree, right0_lit_expr->value);
-    if (!num_lit_view || num_lit_view->tag() != LiteralTag::Number) {
+    out->ident_part_count = static_cast<uint32_t>(ident_rec->parts.len());
+
+    if (case_rec->cases.len() != 2) {
         return 31;
     }
-    const literal::Number* num_rec = num_lit_view->as_number();
-    std::string num_text(*tree.str(num_rec->text));
-    out->number_value = static_cast<int32_t>(std::strtol(num_text.c_str(), nullptr, 10));
+    out->case_count = static_cast<uint32_t>(case_rec->cases.len());
 
-    auto then0_lit_expr = as_expr(tree, wt0_proj->then)->as_literal();
-    auto str_lit_view = as_literal(tree, then0_lit_expr->value);
-    const literal::String* str_rec = str_lit_view->as_string();
-    if (str_rec == nullptr || tree.str(str_rec->value) != "ok\n\"1\"") {
+    const WhenThen* wt0 = case_rec->cases[0];
+    if (wt0->op.get() != BinOp::Add) {
         return 32;
     }
-
-    Node wt1 = *cases[1].as_node();
-    if (!wt1.field("op")->is_none()) {
+    auto wt0_when_port = tree.port_node(PortRef::from_ptr(wt0->when), "expr");
+    if (!wt0_when_port || wt0_when_port->kind() != "BinaryOp") {
         return 33;
     }
-    const WhenThen* wt1_proj = as_when_then(wt1);
-    if (wt1_proj == nullptr || wt1_proj->op != NONE_U8 ||
-        bin_op_from_u8(wt1_proj->op).has_value()) {
+
+    const expr::BinaryOp* bin_rec = wt0->when->as_binary_op();
+    if (bin_rec == nullptr || bin_rec->op != BinOp::Eq) {
         return 34;
     }
-
-    auto else_lit_expr = as_expr(tree, case_rec->else_)->as_literal();
-    auto null_lit_view = as_literal(tree, else_lit_expr->value);
-    if (!null_lit_view || null_lit_view->tag() != LiteralTag::Null ||
-        null_lit_view->as_null() == nullptr) {
+    const expr::Literal* right0_lit_expr = bin_rec->right->as_literal();
+    if (right0_lit_expr == nullptr || right0_lit_expr->value->tag != LiteralTag::Number) {
         return 35;
     }
+    const literal::Number* num_rec = right0_lit_expr->value->as_number();
+    std::string num_text(num_rec->text.as_view());
+    out->number_value = static_cast<int32_t>(std::strtol(num_text.c_str(), nullptr, 10));
 
-    Node cast1 = *exprs[1].as_node();
-    Node to1 = *child_node(cast1, "to");
-    auto dt1_view = as_data_type(to1);
-    if (!dt1_view || dt1_view->as_int() != nullptr) {
+    const literal::String* str_rec = wt0->then->as_literal()->value->as_string();
+    if (str_rec == nullptr || str_rec->value != "ok\n\"1\"") {
         return 36;
     }
-    const data_type::Bool* dt1 = dt1_view->as_bool();
-    if (dt1 == nullptr || dt1->nullable != 0) {
+
+    const WhenThen* wt1 = case_rec->cases[1];
+    if (!wt1->op.is_none() || wt1->op.get().has_value()) {
         return 37;
     }
-    out->dt1_nullable = dt1->nullable;
 
-    SeqView spans = *tree.seq("span", file_rec->spans);
-    if (spans.len() != 2) {
+    const literal::Null* null_rec = case_rec->else_->as_literal()->value->as_null();
+    if (null_rec == nullptr) {
         return 38;
     }
-    out->span_count = static_cast<uint32_t>(spans.len());
 
-    const Span* span0 = as_span(*spans[0].as_node());
-    const CodeLocation* start0 = as_code_location(tree, span0->start);
-    const CodeLocation* end0 = as_code_location(tree, span0->end);
-    if (start0 == nullptr || end0 == nullptr || start0->lineno.get() != 1 ||
-        start0->col_offset.get() != 0 || start0->index.get() != 0) {
+    const data_type::Bool* dt1 = fast_file->exprs[1]->as_cast()->to->as_bool();
+    if (dt1 == nullptr || dt1->nullable) {
         return 39;
     }
-    out->span0_end_index = *end0->index.get();
+    out->dt1_nullable = static_cast<uint8_t>(dt1->nullable ? 1 : 0);
 
-    const Span* span1 = as_span(*spans[1].as_node());
-    const CodeLocation* start1 = as_code_location(tree, span1->start);
-    const CodeLocation* end1 = as_code_location(tree, span1->end);
-    if (start1 == nullptr || end1 == nullptr || !start1->lineno.is_none() ||
-        !start1->col_offset.is_none() || !start1->index.is_none()) {
+    if (fast_file->spans.len() != 2) {
         return 40;
     }
-    out->span1_end_index = *end1->index.get();
+    out->span_count = static_cast<uint32_t>(fast_file->spans.len());
+
+    const Span& span0 = fast_file->spans[0];
+    if (span0.start.lineno.get() != 1 || span0.start.col_offset.get() != 0 ||
+        span0.start.index.get() != 0) {
+        return 41;
+    }
+    out->span0_end_index = *span0.end.index.get();
+
+    const Span& span1 = fast_file->spans[1];
+    if (!span1.start.lineno.is_none() || !span1.start.col_offset.is_none() ||
+        !span1.start.index.is_none()) {
+        return 42;
+    }
+    out->span1_end_index = *span1.end.index.get();
 
     std::string sexpr = tree.to_sexpr();
-    if (sexpr != root.to_sexpr() || case_node.kind() != "Case") {
-        return 41;
+    if (sexpr != root.to_sexpr()) {
+        return 43;
     }
     write_out_str(sexpr, sexpr_buf, sexpr_cap, sexpr_len);
 
@@ -564,21 +664,24 @@ int32_t cpp_walk_and_summarize(
     WalkStats stats{};
     walk_node_recursive(tree.root(), stats);
 
-    WalkStats typed_stats{};
-    walk_file_typed(tree, as_file(tree.root()), typed_stats);
-    if (typed_stats.node_count != stats.node_count ||
-        typed_stats.ident_part_count != stats.ident_part_count ||
-        typed_stats.number_sum != stats.number_sum ||
-        typed_stats.binary_op_count != stats.binary_op_count ||
-        typed_stats.cast_count != stats.cast_count ||
-        typed_stats.when_then_count != stats.when_then_count ||
-        typed_stats.note_count != stats.note_count ||
-        typed_stats.location_index_sum != stats.location_index_sum ||
-        typed_stats.cast_flag_sum != stats.cast_flag_sum ||
-        typed_stats.cast_op_count != stats.cast_op_count ||
-        stats.cast_flag_sum != 30 ||
-        stats.cast_op_count != 2) {
+    const File* fast_file = as_file(tree);
+    if (fast_file == nullptr) {
         return 3;
+    }
+
+    WalkStats direct_stats{};
+    walk_file_direct(fast_file, direct_stats);
+    if (direct_stats.node_count != stats.node_count ||
+        direct_stats.ident_part_count != stats.ident_part_count ||
+        direct_stats.number_sum != stats.number_sum ||
+        direct_stats.binary_op_count != stats.binary_op_count ||
+        direct_stats.cast_count != stats.cast_count ||
+        direct_stats.when_then_count != stats.when_then_count ||
+        direct_stats.note_count != stats.note_count ||
+        direct_stats.location_index_sum != stats.location_index_sum ||
+        direct_stats.cast_flag_sum != stats.cast_flag_sum ||
+        direct_stats.cast_op_count != stats.cast_op_count) {
+        return 4;
     }
 
     out->node_count = stats.node_count;
@@ -589,6 +692,8 @@ int32_t cpp_walk_and_summarize(
     out->when_then_count = stats.when_then_count;
     out->note_count = stats.note_count;
     out->location_index_sum = stats.location_index_sum;
+    out->cast_flag_sum = stats.cast_flag_sum;
+    out->cast_op_count = stats.cast_op_count;
 
     std::string sexpr = tree.to_sexpr();
     write_out_str(sexpr, sexpr_buf, sexpr_cap, sexpr_len);
@@ -596,63 +701,289 @@ int32_t cpp_walk_and_summarize(
     return 0;
 }
 
-int32_t cpp_test_abi_and_primitives() {
-    if (!OptBool::NONE.is_none() || OptBool::NONE.get().has_value()) {
+int32_t cpp_inspect_expr_root(FlatTree* raw) {
+    auto tree_opt = Tree::from_raw(raw);
+    if (!tree_opt) {
         return 1;
     }
-    if (OptBool::from(true).get() != true || OptBool::from(false).get() != false) {
+    Tree tree = std::move(*tree_opt);
+    if (as_file(tree) != nullptr) {
         return 2;
     }
-    if (!OptByte::NONE.is_none() || OptByte::from(uint8_t{255}).get() != 255) {
+    const Expr* expr_root = as_expr(tree);
+    if (expr_root == nullptr || expr_root->tag != ExprTag::Case) {
         return 3;
     }
-    if (!OptInt::NONE.is_none() || OptInt::from(42).get() != 42) {
+    if (expr_root->as_case() == nullptr || expr_root->as_cast() != nullptr) {
         return 4;
     }
-    if (!OptLong::NONE.is_none() || OptLong::from(int64_t{-99}).get() != -99) {
+    if (tree.root().type_name() != "expr" || tree.root().kind() != "Case") {
+        return 5;
+    }
+    return 0;
+}
+
+int32_t cpp_test_abi_and_primitives() {
+    if (!Str::EMPTY.is_empty() || Str::EMPTY != "" || "" != Str::EMPTY) {
+        return 1;
+    }
+    Str hello = Str::from_view("hello");
+    if (hello.size() != 5 || hello != "hello" || "hello" != hello ||
+        static_cast<std::string_view>(hello) != "hello") {
+        return 2;
+    }
+
+    if (!OptStr::NONE.is_none() || OptStr::NONE.is_some() || OptStr::NONE.as_view().has_value()) {
+        return 3;
+    }
+    OptStr empty_some = OptStr::some(Str::EMPTY);
+    if (empty_some.is_none() || !empty_some.is_some() || empty_some.as_view() != "" ||
+        empty_some == OptStr::NONE) {
+        return 4;
+    }
+    OptStr hello_opt = OptStr::from_view("hello");
+    if (hello_opt.as_view() != "hello" || hello_opt.get() != hello) {
         return 5;
     }
 
-    auto [tag, payload] = unpack_sum_ref(pack_sum_ref(7, 12345));
-    if (tag != 7 || payload != 12345) {
+    if (!OptBool::NONE.is_none() || OptBool::NONE.is_some() || OptBool::NONE.get().has_value()) {
         return 6;
+    }
+    if (OptBool::from(true).get() != true || OptBool::from(false).get() != false ||
+        OptBool{1} != OptBool{2}) {
+        return 7;
+    }
+    if (!OptByte::NONE.is_none() || OptByte::from(uint8_t{255}).get() != 255 ||
+        OptByte{0, 1} != OptByte{0, 99}) {
+        return 8;
+    }
+    if (!OptInt::NONE.is_none() || OptInt::some(42).get() != 42) {
+        return 9;
+    }
+    if (!OptLong::NONE.is_none() || OptLong::some(int64_t{-99}).get() != -99) {
+        return 10;
+    }
+
+    if (!OptEnum<BinOp>::NONE.is_none() || OptEnum<BinOp>::NONE.is_some() ||
+        OptEnum<BinOp>::NONE.get().has_value()) {
+        return 11;
+    }
+    OptEnum<BinOp> op_add = OptEnum<BinOp>::some(BinOp::Add);
+    if (!op_add.is_some() || op_add.get() != BinOp::Add || op_add.raw != 0) {
+        return 12;
+    }
+
+    if (!OptPortRef::NONE.is_none() || OptPortRef::NONE.get().has_value()) {
+        return 13;
+    }
+    uint8_t dummy = 0;
+    PortRef pr = PortRef::from_ptr(&dummy);
+    OptPortRef opr = OptPortRef::from_ptr(&dummy);
+    if (pr.as_ptr() != &dummy || !opr.is_some() || opr.get() != pr) {
+        return 14;
     }
 
     AbiError err{};
     if (Tree::from_raw(nullptr, &err).has_value() || err != AbiError::null_tree() ||
         err.message() != "null tree") {
-        return 7;
+        return 15;
+    }
+    if (TreeView::from_raw(nullptr, &err).has_value() || err != AbiError::null_tree()) {
+        return 15;
     }
 
     FlatTree null_schema_tree{};
     null_schema_tree.schema = nullptr;
     if (Tree::from_raw(&null_schema_tree, &err).has_value() || err != AbiError::null_schema() ||
         err.message() != "null schema") {
-        return 8;
+        return 16;
+    }
+    if (TreeView::from_raw(&null_schema_tree, &err).has_value() || err != AbiError::null_schema()) {
+        return 16;
     }
 
     FlatSchema bad_runtime_schema{};
     bad_runtime_schema.runtime_abi_version = 999;
     FlatTree bad_runtime_tree{};
     bad_runtime_tree.schema = &bad_runtime_schema;
+    bad_runtime_tree.root_ptr = &dummy;
     if (Tree::from_raw(&bad_runtime_tree, &err).has_value() ||
         err != AbiError::runtime_abi_version(999, RUNTIME_ABI_VERSION)) {
-        return 9;
+        return 17;
+    }
+
+    FlatSchema ok_runtime_schema{};
+    ok_runtime_schema.runtime_abi_version = RUNTIME_ABI_VERSION;
+    FlatTree null_root_tree{};
+    null_root_tree.schema = &ok_runtime_schema;
+    null_root_tree.root_ptr = nullptr;
+    if (Tree::from_raw(&null_root_tree, &err).has_value() || err != AbiError::null_tree()) {
+        return 18;
+    }
+    if (TreeView::from_raw(&null_root_tree, &err).has_value() || err != AbiError::null_tree()) {
+        return 18;
     }
 
     std::string msg;
     if (validate_schema(bad_runtime_schema, 1, &msg)) {
-        return 10;
+        return 19;
     }
 
     FlatSchema bad_abi_schema{};
     bad_abi_schema.runtime_abi_version = RUNTIME_ABI_VERSION;
     bad_abi_schema.abi_version = 2;
     if (validate_schema(bad_abi_schema, 1, &msg)) {
-        return 11;
+        return 20;
+    }
+
+    const uint8_t type_name[] = "p";
+    FlatTypeInfo zero_size_prod{};
+    zero_size_prod.name = FlatName{0, 1};
+    zero_size_prod.kind = static_cast<uint8_t>(FlatTypeKind::Product);
+    zero_size_prod.enc = static_cast<uint8_t>(FlatEnc::InlineNode);
+    zero_size_prod.record_size = 0;
+    zero_size_prod.record_align = 1;
+    FlatSchema zero_size_schema{};
+    zero_size_schema.runtime_abi_version = RUNTIME_ABI_VERSION;
+    zero_size_schema.abi_version = 1;
+    zero_size_schema.strings_len = 1;
+    zero_size_schema.strings = type_name;
+    zero_size_schema.type_count = 1;
+    zero_size_schema.types = &zero_size_prod;
+    if (validate_schema(zero_size_schema, 1, &msg)) {
+        return 21;
+    }
+
+    zero_size_prod.record_size = 4;
+    zero_size_prod.record_align = 3;
+    if (validate_schema(zero_size_schema, 1, &msg)) {
+        return 22;
     }
 
     return 0;
 }
 
+
+int32_t cpp_inspect_borrowed_const_tree(const FlatTree* raw) {
+    AbiError err{};
+    auto view_opt = TreeView::from_raw(raw, &err);
+    if (!view_opt) {
+        return 1;
+    }
+    TreeView tree = *view_opt;
+
+    const File* fast_file = as_file(tree);
+    if (fast_file == nullptr || fast_file->exprs.len() != 2) {
+        return 2;
+    }
+
+    Node root = tree.root();
+    Node cast0 = *root.field("exprs")->as_seq()->get(0)->as_node();
+    Node case_node = *cast0.field("e")->as_node();
+    Node wt0_node = *case_node.field("cases")->as_seq()->get(0)->as_node();
+
+    const stable::WhenThen* wt0 = as_when_then(wt0_node);
+    static_assert(std::is_same_v<decltype(wt0->when), PortRef>);
+    static_assert(std::is_same_v<decltype(wt0->then), PortRef>);
+    if (wt0 == nullptr || wt0->op.get() != BinOp::Add) {
+        return 3;
+    }
+    auto when_node = tree.port_node(wt0->when, "expr");
+    if (!when_node || when_node->kind() != "BinaryOp") {
+        return 4;
+    }
+
+    if (tree.sum_tag(9999, wt0_node.as_ptr()).has_value() ||
+        tree.product_ptr(9999, wt0_node.as_ptr()).has_value() ||
+        tree.payload_ptr(9999, wt0_node.as_ptr(), 0).has_value()) {
+        return 5;
+    }
+    Node oob_type_node(raw, wt0_node.as_ptr(), 9999);
+    if (!oob_type_node.type_name().empty() || oob_type_node.kind().has_value() ||
+        oob_type_node.kind_id().has_value() || !oob_type_node.fields().empty()) {
+        return 6;
+    }
+    uint16_t bad_tag_buf[8] = {999, 0, 0, 0, 0, 0, 0, 0};
+    Node bad_tag_node(
+        raw,
+        reinterpret_cast<const uint8_t*>(bad_tag_buf),
+        *tree.type_by_name("expr")
+    );
+    if (bad_tag_node.kind().has_value() || bad_tag_node.kind_id().has_value() ||
+        !bad_tag_node.fields().empty()) {
+        return 7;
+    }
+
+    return 0;
+}
+
+int32_t cpp_test_schema_drift_guards(const FlatTree* exact_raw) {
+    if (exact_raw == nullptr || exact_raw->schema == nullptr) {
+        return 1;
+    }
+
+    FlatSchema drifted_schema = *exact_raw->schema;
+    drifted_schema.schema_hash = SCHEMA_HASH ^ 0x1ULL;
+    FlatTree drifted_raw = *exact_raw;
+    drifted_raw.schema = &drifted_schema;
+
+    auto drifted_opt = TreeView::from_raw(&drifted_raw);
+    if (!drifted_opt) {
+        return 2;
+    }
+    TreeView drifted = *drifted_opt;
+
+    if (as_file(drifted) != nullptr || as_file(drifted.root()) != nullptr) {
+        return 3;
+    }
+
+    Node root = drifted.root();
+    Node cast0 = *root.field("exprs")->as_seq()->get(0)->as_node();
+    if (as_expr(cast0).has_value()) {
+        return 4;
+    }
+    ExprView direct_expr_view(cast0);
+    if (direct_expr_view.tag().has_value() || direct_expr_view.as_cast() != nullptr) {
+        return 5;
+    }
+
+    Node to0 = *cast0.field("to")->as_node();
+    auto dt0_view = as_data_type(to0);
+    if (!dt0_view || dt0_view->tag() != DataTypeTag::Int) {
+        return 6;
+    }
+    const data_type::Int* dt0_int = dt0_view->as_int();
+    if (dt0_int == nullptr || !dt0_int->nullable || dt0_int->width.get() != 64) {
+        return 7;
+    }
+
+    Node case_node = *cast0.field("e")->as_node();
+    Node wt0_node = *case_node.field("cases")->as_seq()->get(0)->as_node();
+    const stable::WhenThen* wt0 = as_when_then(wt0_node);
+    if (wt0 == nullptr || wt0->op.get() != BinOp::Add) {
+        return 8;
+    }
+    auto when_node = drifted.port_node(wt0->when, "expr");
+    if (!when_node || when_node->kind() != "BinaryOp") {
+        return 9;
+    }
+
+    FlatSchema wrong_abi_schema = *exact_raw->schema;
+    wrong_abi_schema.abi_version = ABI_VERSION + 1;
+    FlatTree wrong_abi_raw = *exact_raw;
+    wrong_abi_raw.schema = &wrong_abi_schema;
+    TreeView wrong_abi = *TreeView::from_raw(&wrong_abi_raw);
+    Node wrong_cast0 = *wrong_abi.root().field("exprs")->as_seq()->get(0)->as_node();
+    Node wrong_to0 = *wrong_cast0.field("to")->as_node();
+    Node wrong_wt0 = *wrong_cast0.field("e")->as_node()->field("cases")->as_seq()->get(0)->as_node();
+    if (as_data_type(wrong_to0).has_value() || as_when_then(wrong_wt0) != nullptr) {
+        return 10;
+    }
+    DataTypeView direct_dt_view(wrong_to0);
+    if (direct_dt_view.tag().has_value() || direct_dt_view.as_int() != nullptr) {
+        return 11;
+    }
+
+    return 0;
+}
 } // extern "C"
