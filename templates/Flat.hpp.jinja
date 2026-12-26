@@ -125,9 +125,53 @@ static_assert(
 {% endif %}
 {% endfor %}
 {% endif %}
+{% if stable_records %}
+
+// Drift-safe @stable projection records (pointer edges use PortRef / OptPortRef).
+namespace stable {
+{% for rec in stable_records %}
+
+{% if rec.kind == "product" %}
+struct {{ rec.cpp_name }} {
+    {% for f in rec.fields %}
+    {{ f.ty }} {{ f.cpp_name }};
+    {% endfor %}
+};
+
+static_assert(
+    sizeof({{ rec.cpp_name }}) == sizeof({{ rec.host_ty }}) &&
+    alignof({{ rec.cpp_name }}) == alignof({{ rec.host_ty }}){% for f in rec.fields %} &&
+    offsetof({{ rec.cpp_name }}, {{ f.cpp_name }}) == offsetof({{ rec.host_ty }}, {{ f.cpp_name }}){% endfor %}
+
+);
+{% elif rec.kind == "compound_sum" %}
+namespace {{ rec.namespace }} {
+{% for ctor in rec.ctors %}
+
+struct {{ ctor.cpp_name }} {
+    {% for f in ctor.fields %}
+    {{ f.ty }} {{ f.cpp_name }};
+    {% endfor %}
+};
+
+static_assert(
+    sizeof({{ ctor.cpp_name }}) == sizeof({{ ctor.host_ty }}) &&
+    alignof({{ ctor.cpp_name }}) == alignof({{ ctor.host_ty }}){% for f in ctor.fields %} &&
+    offsetof({{ ctor.cpp_name }}, {{ f.cpp_name }}) == offsetof({{ ctor.host_ty }}, {{ f.cpp_name }}){% endfor %}
+
+);
+{% endfor %}
+
+} // namespace {{ rec.namespace }}
+{% endif %}
+{% endfor %}
+
+} // namespace stable
+{% endif %}
 {% if sum_views or projections %}
 
-// Skew-tolerant Node views and fast-path TreeView projections.
+// Node views (@stable views tolerate schema drift; unmarked views require SCHEMA_HASH)
+// and exact-schema fast-path TreeView root projections.
 {% for v in sum_views %}
 
 class {{ v.cpp_name }}View {
@@ -137,9 +181,18 @@ public:
     constexpr dbt_asdl::Node node() const noexcept { return node_; }
 
     std::optional<{{ v.cpp_name }}Tag> tag() const noexcept {
-        if (node_.tree().type_by_name("{{ v.name }}") != node_.type_index()) {
+        {% if v.stable %}
+        if (node_.tree().abi_version() != ABI_VERSION ||
+            node_.tree().type_by_name("{{ v.name }}") != node_.type_index()) {
             return std::nullopt;
         }
+        {% else %}
+        if (node_.tree().abi_version() != ABI_VERSION ||
+            node_.tree().schema_hash() != SCHEMA_HASH ||
+            node_.tree().type_by_name("{{ v.name }}") != node_.type_index()) {
+            return std::nullopt;
+        }
+        {% endif %}
         auto raw_tag = node_.sum_tag();
         if (!raw_tag) {
             return std::nullopt;
@@ -149,8 +202,18 @@ public:
     {% for arm in v.arms %}
 
     {% if arm.has_record %}
-    const {{ v.namespace }}::{{ arm.cpp_name }}* as_{{ arm.snake_name }}() const noexcept {
-        return node_.as_payload<{{ v.namespace }}::{{ arm.cpp_name }}>("{{ v.name }}", static_cast<uint16_t>({{ v.cpp_name }}Tag::{{ arm.cpp_name }}));
+    const {{ arm.proj_ty }}* as_{{ arm.snake_name }}() const noexcept {
+        {% if v.stable %}
+        if (node_.tree().abi_version() != ABI_VERSION) {
+            return nullptr;
+        }
+        {% else %}
+        if (node_.tree().abi_version() != ABI_VERSION ||
+            node_.tree().schema_hash() != SCHEMA_HASH) {
+            return nullptr;
+        }
+        {% endif %}
+        return node_.as_payload<{{ arm.proj_ty }}>("{{ v.name }}", static_cast<uint16_t>({{ v.cpp_name }}Tag::{{ arm.cpp_name }}));
     }
     {% else %}
     bool is_{{ arm.snake_name }}() const noexcept {
@@ -166,8 +229,17 @@ private:
 {% for p in projections %}
 
 {% if p.kind == "product" %}
-inline const {{ p.cpp_name }}* as_{{ p.name }}(dbt_asdl::Node node) noexcept {
-    return node.as_product<{{ p.cpp_name }}>("{{ p.name }}");
+inline const {{ p.node_ty }}* as_{{ p.name }}(dbt_asdl::Node node) noexcept {
+    {% if p.stable %}
+    if (node.tree().abi_version() != ABI_VERSION) {
+        return nullptr;
+    }
+    {% else %}
+    if (node.tree().abi_version() != ABI_VERSION || node.tree().schema_hash() != SCHEMA_HASH) {
+        return nullptr;
+    }
+    {% endif %}
+    return node.as_product<{{ p.node_ty }}>("{{ p.name }}");
 }
 
 inline const {{ p.cpp_name }}* as_{{ p.name }}(dbt_asdl::TreeView tree) noexcept {
@@ -175,9 +247,18 @@ inline const {{ p.cpp_name }}* as_{{ p.name }}(dbt_asdl::TreeView tree) noexcept
 }
 {% elif p.kind == "compound_sum" %}
 inline std::optional<{{ p.cpp_name }}View> as_{{ p.name }}(dbt_asdl::Node node) noexcept {
-    if (node.tree().type_by_name("{{ p.name }}") != node.type_index()) {
+    {% if p.stable %}
+    if (node.tree().abi_version() != ABI_VERSION ||
+        node.tree().type_by_name("{{ p.name }}") != node.type_index()) {
         return std::nullopt;
     }
+    {% else %}
+    if (node.tree().abi_version() != ABI_VERSION ||
+        node.tree().schema_hash() != SCHEMA_HASH ||
+        node.tree().type_by_name("{{ p.name }}") != node.type_index()) {
+        return std::nullopt;
+    }
+    {% endif %}
     return {{ p.cpp_name }}View(node);
 }
 

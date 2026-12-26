@@ -197,6 +197,7 @@ pub(crate) struct CppFlatFileContext {
     pub(crate) enums: Vec<CppEnumModel>,
     pub(crate) plain_products: Vec<CppProductModel>,
     pub(crate) linked_items: Vec<CppLinkedItemModel>,
+    pub(crate) stable_records: Vec<CppStableRecordModel>,
     pub(crate) sum_views: Vec<CppSumViewModel>,
     pub(crate) projections: Vec<CppProjectionModel>,
 }
@@ -259,11 +260,40 @@ pub(crate) struct CppFieldModel {
 }
 
 #[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum CppStableRecordModel {
+    Product {
+        cpp_name: String,
+        host_ty: String,
+        fields: Vec<CppFieldModel>,
+    },
+    CompoundSum {
+        namespace: String,
+        ctors: Vec<CppStableCtorRecordModel>,
+    },
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct CppStableCtorRecordModel {
+    pub(crate) cpp_name: String,
+    pub(crate) host_ty: String,
+    pub(crate) fields: Vec<CppFieldModel>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct CppViewArmModel {
+    pub(crate) cpp_name: String,
+    pub(crate) snake_name: String,
+    pub(crate) has_record: bool,
+    pub(crate) proj_ty: String,
+}
+
+#[derive(Debug, Serialize)]
 pub(crate) struct CppSumViewModel {
     pub(crate) name: String,
     pub(crate) cpp_name: String,
-    pub(crate) namespace: String,
-    pub(crate) arms: Vec<CppSumArmModel>,
+    pub(crate) stable: bool,
+    pub(crate) arms: Vec<CppViewArmModel>,
 }
 
 #[derive(Debug, Serialize)]
@@ -273,10 +303,13 @@ pub(crate) enum CppProjectionModel {
         name: String,
         cpp_name: String,
         upper_name: String,
+        stable: bool,
+        node_ty: String,
     },
     CompoundSum {
         name: String,
         cpp_name: String,
         upper_name: String,
+        stable: bool,
     },
 }

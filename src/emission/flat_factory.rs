@@ -3,12 +3,13 @@ use std::collections::{HashMap, HashSet};
 use crate::asdl::{BUILTIN_TYPES, Field, Module};
 use crate::emission::flat_model::{
     CppCtorRecordModel, CppEnumModel, CppFieldModel, CppFlatFileContext, CppLinkedItemModel,
-    CppProductModel, CppProjectionModel, CppSumArmModel, CppSumViewModel, FlatArenaRootModel,
-    FlatFreezeCtorModel, FlatFreezeFieldModel, FlatFreezeInlineProductModel, FlatFreezeItemModel,
-    FlatPortTargetModel, FlatRecordFieldModel, FlatRustFileContext, FlatSchemaCtorModel,
-    FlatSchemaFieldModel, FlatSchemaTypeModel, FlatSimpleSumModel, FlatStableCtorModel,
-    FlatStableCtorRecordModel, FlatStableProjModel, FlatStableRecordModel, FlatStableSumModel,
-    FlatTagEnumModel, FlatTypeConstModel,
+    CppProductModel, CppProjectionModel, CppStableCtorRecordModel, CppStableRecordModel,
+    CppSumArmModel, CppSumViewModel, CppViewArmModel, FlatArenaRootModel, FlatFreezeCtorModel,
+    FlatFreezeFieldModel, FlatFreezeInlineProductModel, FlatFreezeItemModel, FlatPortTargetModel,
+    FlatRecordFieldModel, FlatRustFileContext, FlatSchemaCtorModel, FlatSchemaFieldModel,
+    FlatSchemaTypeModel, FlatSimpleSumModel, FlatStableCtorModel, FlatStableCtorRecordModel,
+    FlatStableProjModel, FlatStableRecordModel, FlatStableSumModel, FlatTagEnumModel,
+    FlatTypeConstModel,
 };
 use crate::flat::{FlatInfoKind, FlatLayout, FlatTypeInfo};
 use crate::rust::{CodegenError, camel, rust_field, uncamel};
@@ -153,6 +154,7 @@ pub(crate) fn build_cpp_flat_context(
     let mut forward_decls = Vec::new();
     let mut enums = Vec::new();
     let mut linked_items = Vec::new();
+    let mut stable_records = Vec::new();
     let mut sum_views = Vec::new();
     let mut projections = Vec::new();
 
@@ -181,9 +183,9 @@ pub(crate) fn build_cpp_flat_context(
         match info.kind {
             FlatInfoKind::Product => {
                 forward_decls.push(info.rust.clone());
+                let rec_fields = info.record_fields(None);
                 if !info.plain {
-                    let fields = info
-                        .record_fields(None)
+                    let fields = rec_fields
                         .iter()
                         .map(|f| CppFieldModel {
                             cpp_name: cpp_field(f.name.as_deref().unwrap()),
@@ -195,10 +197,29 @@ pub(crate) fn build_cpp_flat_context(
                         fields,
                     });
                 }
+                let node_ty = if info.stable && rec_fields.iter().any(|f| has_port_edge(f, infos)) {
+                    let fields = rec_fields
+                        .iter()
+                        .map(|f| CppFieldModel {
+                            cpp_name: cpp_field(f.name.as_deref().unwrap()),
+                            ty: cpp_stable_proj_ty(f, infos, &ns_prefix),
+                        })
+                        .collect();
+                    stable_records.push(CppStableRecordModel::Product {
+                        cpp_name: info.rust.clone(),
+                        host_ty: format!("{ns_prefix}{}", info.rust),
+                        fields,
+                    });
+                    format!("stable::{}", info.rust)
+                } else {
+                    info.rust.clone()
+                };
                 projections.push(CppProjectionModel::Product {
                     name: info.name.clone(),
                     cpp_name: info.rust.clone(),
                     upper_name: info.name.to_uppercase(),
+                    stable: info.stable,
+                    node_ty,
                 });
             }
             FlatInfoKind::SimpleSum => {
@@ -218,6 +239,7 @@ pub(crate) fn build_cpp_flat_context(
 
                 let ns = cpp_field(&info.name);
                 let mut ctor_records = Vec::new();
+                let mut stable_ctors = Vec::new();
                 let mut arms = Vec::new();
                 let mut view_arms = Vec::new();
                 for c in &info.constructors {
@@ -225,9 +247,10 @@ pub(crate) fn build_cpp_flat_context(
                     let snake_name = uncamel(&cpp_name);
                     let union_field = cpp_field(&snake_name);
                     let has_record = info.ctor_has_record(c);
+                    let mut proj_ty = String::new();
                     if has_record {
-                        let fields = info
-                            .record_fields(Some(c))
+                        let rec_fields = info.record_fields(Some(c));
+                        let fields = rec_fields
                             .iter()
                             .map(|f| CppFieldModel {
                                 cpp_name: cpp_field(f.name.as_deref().unwrap()),
@@ -239,36 +262,60 @@ pub(crate) fn build_cpp_flat_context(
                             union_field: union_field.clone(),
                             fields,
                         });
+                        if info.stable && rec_fields.iter().any(|f| has_port_edge(f, infos)) {
+                            let stable_fields = rec_fields
+                                .iter()
+                                .map(|f| CppFieldModel {
+                                    cpp_name: cpp_field(f.name.as_deref().unwrap()),
+                                    ty: cpp_stable_proj_ty(f, infos, &ns_prefix),
+                                })
+                                .collect();
+                            stable_ctors.push(CppStableCtorRecordModel {
+                                cpp_name: cpp_name.clone(),
+                                host_ty: format!("{ns_prefix}{ns}::{cpp_name}"),
+                                fields: stable_fields,
+                            });
+                            proj_ty = format!("stable::{ns}::{cpp_name}");
+                        } else {
+                            proj_ty = format!("{ns}::{cpp_name}");
+                        }
                     }
                     arms.push(CppSumArmModel {
                         cpp_name: cpp_name.clone(),
                         snake_name: snake_name.clone(),
-                        union_field: union_field.clone(),
-                        has_record,
-                    });
-                    view_arms.push(CppSumArmModel {
-                        cpp_name,
-                        snake_name,
                         union_field,
                         has_record,
+                    });
+                    view_arms.push(CppViewArmModel {
+                        cpp_name,
+                        snake_name,
+                        has_record,
+                        proj_ty,
+                    });
+                }
+                if !stable_ctors.is_empty() {
+                    stable_records.push(CppStableRecordModel::CompoundSum {
+                        namespace: ns.clone(),
+                        ctors: stable_ctors,
                     });
                 }
                 linked_items.push(CppLinkedItemModel::CompoundSum {
                     cpp_name: info.rust.clone(),
-                    namespace: ns.clone(),
+                    namespace: ns,
                     ctors: ctor_records,
                     arms,
                 });
                 sum_views.push(CppSumViewModel {
                     name: info.name.clone(),
                     cpp_name: info.rust.clone(),
-                    namespace: ns,
+                    stable: info.stable,
                     arms: view_arms,
                 });
                 projections.push(CppProjectionModel::CompoundSum {
                     name: info.name.clone(),
                     cpp_name: info.rust.clone(),
                     upper_name: info.name.to_uppercase(),
+                    stable: info.stable,
                 });
             }
         }
@@ -285,6 +332,7 @@ pub(crate) fn build_cpp_flat_context(
         enums,
         plain_products,
         linked_items,
+        stable_records,
         sum_views,
         projections,
     }
@@ -1094,4 +1142,24 @@ fn cpp_record_ty(f: &Field, infos: &HashMap<String, FlatTypeInfo>, ns_prefix: &s
             }
         }
     }
+}
+
+fn cpp_stable_proj_ty(f: &Field, infos: &HashMap<String, FlatTypeInfo>, ns_prefix: &str) -> String {
+    let t = f.ty.as_str();
+    if f.seq {
+        if !BUILTIN_TYPES.contains(&t) && infos[t].compound() {
+            return "dbt_asdl::ArenaList<dbt_asdl::PortRef>".to_string();
+        }
+        return cpp_record_ty(f, infos, ns_prefix);
+    }
+    if f.opt {
+        if !BUILTIN_TYPES.contains(&t) && infos[t].kind != FlatInfoKind::SimpleSum {
+            return "dbt_asdl::OptPortRef".to_string();
+        }
+        return cpp_record_ty(f, infos, ns_prefix);
+    }
+    if !BUILTIN_TYPES.contains(&t) && infos[t].compound() {
+        return "dbt_asdl::PortRef".to_string();
+    }
+    cpp_record_ty(f, infos, ns_prefix)
 }

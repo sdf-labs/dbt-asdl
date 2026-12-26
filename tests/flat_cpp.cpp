@@ -788,11 +788,17 @@ int32_t cpp_test_abi_and_primitives() {
         err.message() != "null tree") {
         return 15;
     }
+    if (TreeView::from_raw(nullptr, &err).has_value() || err != AbiError::null_tree()) {
+        return 15;
+    }
 
     FlatTree null_schema_tree{};
     null_schema_tree.schema = nullptr;
     if (Tree::from_raw(&null_schema_tree, &err).has_value() || err != AbiError::null_schema() ||
         err.message() != "null schema") {
+        return 16;
+    }
+    if (TreeView::from_raw(&null_schema_tree, &err).has_value() || err != AbiError::null_schema()) {
         return 16;
     }
 
@@ -812,6 +818,9 @@ int32_t cpp_test_abi_and_primitives() {
     null_root_tree.schema = &ok_runtime_schema;
     null_root_tree.root_ptr = nullptr;
     if (Tree::from_raw(&null_root_tree, &err).has_value() || err != AbiError::null_tree()) {
+        return 18;
+    }
+    if (TreeView::from_raw(&null_root_tree, &err).has_value() || err != AbiError::null_tree()) {
         return 18;
     }
 
@@ -854,4 +863,127 @@ int32_t cpp_test_abi_and_primitives() {
     return 0;
 }
 
+
+int32_t cpp_inspect_borrowed_const_tree(const FlatTree* raw) {
+    AbiError err{};
+    auto view_opt = TreeView::from_raw(raw, &err);
+    if (!view_opt) {
+        return 1;
+    }
+    TreeView tree = *view_opt;
+
+    const File* fast_file = as_file(tree);
+    if (fast_file == nullptr || fast_file->exprs.len() != 2) {
+        return 2;
+    }
+
+    Node root = tree.root();
+    Node cast0 = *root.field("exprs")->as_seq()->get(0)->as_node();
+    Node case_node = *cast0.field("e")->as_node();
+    Node wt0_node = *case_node.field("cases")->as_seq()->get(0)->as_node();
+
+    const stable::WhenThen* wt0 = as_when_then(wt0_node);
+    static_assert(std::is_same_v<decltype(wt0->when), PortRef>);
+    static_assert(std::is_same_v<decltype(wt0->then), PortRef>);
+    if (wt0 == nullptr || wt0->op.get() != BinOp::Add) {
+        return 3;
+    }
+    auto when_node = tree.port_node(wt0->when, "expr");
+    if (!when_node || when_node->kind() != "BinaryOp") {
+        return 4;
+    }
+
+    if (tree.sum_tag(9999, wt0_node.as_ptr()).has_value() ||
+        tree.product_ptr(9999, wt0_node.as_ptr()).has_value() ||
+        tree.payload_ptr(9999, wt0_node.as_ptr(), 0).has_value()) {
+        return 5;
+    }
+    Node oob_type_node(raw, wt0_node.as_ptr(), 9999);
+    if (!oob_type_node.type_name().empty() || oob_type_node.kind().has_value() ||
+        oob_type_node.kind_id().has_value() || !oob_type_node.fields().empty()) {
+        return 6;
+    }
+    uint16_t bad_tag_buf[8] = {999, 0, 0, 0, 0, 0, 0, 0};
+    Node bad_tag_node(
+        raw,
+        reinterpret_cast<const uint8_t*>(bad_tag_buf),
+        *tree.type_by_name("expr")
+    );
+    if (bad_tag_node.kind().has_value() || bad_tag_node.kind_id().has_value() ||
+        !bad_tag_node.fields().empty()) {
+        return 7;
+    }
+
+    return 0;
+}
+
+int32_t cpp_test_schema_drift_guards(const FlatTree* exact_raw) {
+    if (exact_raw == nullptr || exact_raw->schema == nullptr) {
+        return 1;
+    }
+
+    FlatSchema drifted_schema = *exact_raw->schema;
+    drifted_schema.schema_hash = SCHEMA_HASH ^ 0x1ULL;
+    FlatTree drifted_raw = *exact_raw;
+    drifted_raw.schema = &drifted_schema;
+
+    auto drifted_opt = TreeView::from_raw(&drifted_raw);
+    if (!drifted_opt) {
+        return 2;
+    }
+    TreeView drifted = *drifted_opt;
+
+    if (as_file(drifted) != nullptr || as_file(drifted.root()) != nullptr) {
+        return 3;
+    }
+
+    Node root = drifted.root();
+    Node cast0 = *root.field("exprs")->as_seq()->get(0)->as_node();
+    if (as_expr(cast0).has_value()) {
+        return 4;
+    }
+    ExprView direct_expr_view(cast0);
+    if (direct_expr_view.tag().has_value() || direct_expr_view.as_cast() != nullptr) {
+        return 5;
+    }
+
+    Node to0 = *cast0.field("to")->as_node();
+    auto dt0_view = as_data_type(to0);
+    if (!dt0_view || dt0_view->tag() != DataTypeTag::Int) {
+        return 6;
+    }
+    const data_type::Int* dt0_int = dt0_view->as_int();
+    if (dt0_int == nullptr || !dt0_int->nullable || dt0_int->width.get() != 64) {
+        return 7;
+    }
+
+    Node case_node = *cast0.field("e")->as_node();
+    Node wt0_node = *case_node.field("cases")->as_seq()->get(0)->as_node();
+    const stable::WhenThen* wt0 = as_when_then(wt0_node);
+    if (wt0 == nullptr || wt0->op.get() != BinOp::Add) {
+        return 8;
+    }
+    auto when_node = drifted.port_node(wt0->when, "expr");
+    if (!when_node || when_node->kind() != "BinaryOp") {
+        return 9;
+    }
+
+    FlatSchema wrong_abi_schema = *exact_raw->schema;
+    wrong_abi_schema.abi_version = ABI_VERSION + 1;
+    FlatTree wrong_abi_raw = *exact_raw;
+    wrong_abi_raw.schema = &wrong_abi_schema;
+    TreeView wrong_abi = *TreeView::from_raw(&wrong_abi_raw);
+    Node wrong_cast0 = *wrong_abi.root().field("exprs")->as_seq()->get(0)->as_node();
+    Node wrong_to0 = *wrong_cast0.field("to")->as_node();
+    Node wrong_wt0 = *wrong_cast0.field("e")->as_node()->field("cases")->as_seq()->get(0)->as_node();
+    if (as_data_type(wrong_to0).has_value() || as_when_then(wrong_wt0) != nullptr) {
+        return 10;
+    }
+    DataTypeView direct_dt_view(wrong_to0);
+    if (direct_dt_view.tag().has_value() || direct_dt_view.as_int() != nullptr) {
+        return 11;
+    }
+
+    return 0;
+}
 } // extern "C"

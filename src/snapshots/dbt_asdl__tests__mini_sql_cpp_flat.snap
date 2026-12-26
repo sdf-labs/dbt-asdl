@@ -287,7 +287,27 @@ struct File {
     dbt_asdl::ArenaList<Span> spans;
 };
 
-// Skew-tolerant Node views and fast-path TreeView projections.
+// Drift-safe @stable projection records (pointer edges use PortRef / OptPortRef).
+namespace stable {
+
+struct WhenThen {
+    dbt_asdl::PortRef when;
+    dbt_asdl::PortRef then;
+    dbt_asdl::OptEnum<::mini_sql::BinOp> op;
+};
+
+static_assert(
+    sizeof(WhenThen) == sizeof(::mini_sql::WhenThen) &&
+    alignof(WhenThen) == alignof(::mini_sql::WhenThen) &&
+    offsetof(WhenThen, when) == offsetof(::mini_sql::WhenThen, when) &&
+    offsetof(WhenThen, then) == offsetof(::mini_sql::WhenThen, then) &&
+    offsetof(WhenThen, op) == offsetof(::mini_sql::WhenThen, op)
+);
+
+} // namespace stable
+
+// Node views (@stable views tolerate schema drift; unmarked views require SCHEMA_HASH)
+// and exact-schema fast-path TreeView root projections.
 
 class DataTypeView {
 public:
@@ -296,7 +316,8 @@ public:
     constexpr dbt_asdl::Node node() const noexcept { return node_; }
 
     std::optional<DataTypeTag> tag() const noexcept {
-        if (node_.tree().type_by_name("data_type") != node_.type_index()) {
+        if (node_.tree().abi_version() != ABI_VERSION ||
+            node_.tree().type_by_name("data_type") != node_.type_index()) {
             return std::nullopt;
         }
         auto raw_tag = node_.sum_tag();
@@ -307,10 +328,16 @@ public:
     }
 
     const data_type::Int* as_int() const noexcept {
+        if (node_.tree().abi_version() != ABI_VERSION) {
+            return nullptr;
+        }
         return node_.as_payload<data_type::Int>("data_type", static_cast<uint16_t>(DataTypeTag::Int));
     }
 
     const data_type::Bool* as_bool() const noexcept {
+        if (node_.tree().abi_version() != ABI_VERSION) {
+            return nullptr;
+        }
         return node_.as_payload<data_type::Bool>("data_type", static_cast<uint16_t>(DataTypeTag::Bool));
     }
 
@@ -325,7 +352,9 @@ public:
     constexpr dbt_asdl::Node node() const noexcept { return node_; }
 
     std::optional<LiteralTag> tag() const noexcept {
-        if (node_.tree().type_by_name("literal") != node_.type_index()) {
+        if (node_.tree().abi_version() != ABI_VERSION ||
+            node_.tree().schema_hash() != SCHEMA_HASH ||
+            node_.tree().type_by_name("literal") != node_.type_index()) {
             return std::nullopt;
         }
         auto raw_tag = node_.sum_tag();
@@ -336,14 +365,26 @@ public:
     }
 
     const literal::Number* as_number() const noexcept {
+        if (node_.tree().abi_version() != ABI_VERSION ||
+            node_.tree().schema_hash() != SCHEMA_HASH) {
+            return nullptr;
+        }
         return node_.as_payload<literal::Number>("literal", static_cast<uint16_t>(LiteralTag::Number));
     }
 
     const literal::String* as_string() const noexcept {
+        if (node_.tree().abi_version() != ABI_VERSION ||
+            node_.tree().schema_hash() != SCHEMA_HASH) {
+            return nullptr;
+        }
         return node_.as_payload<literal::String>("literal", static_cast<uint16_t>(LiteralTag::String));
     }
 
     const literal::Null* as_null() const noexcept {
+        if (node_.tree().abi_version() != ABI_VERSION ||
+            node_.tree().schema_hash() != SCHEMA_HASH) {
+            return nullptr;
+        }
         return node_.as_payload<literal::Null>("literal", static_cast<uint16_t>(LiteralTag::Null));
     }
 
@@ -358,7 +399,9 @@ public:
     constexpr dbt_asdl::Node node() const noexcept { return node_; }
 
     std::optional<ExprTag> tag() const noexcept {
-        if (node_.tree().type_by_name("expr") != node_.type_index()) {
+        if (node_.tree().abi_version() != ABI_VERSION ||
+            node_.tree().schema_hash() != SCHEMA_HASH ||
+            node_.tree().type_by_name("expr") != node_.type_index()) {
             return std::nullopt;
         }
         auto raw_tag = node_.sum_tag();
@@ -369,22 +412,42 @@ public:
     }
 
     const expr::Identifier* as_identifier() const noexcept {
+        if (node_.tree().abi_version() != ABI_VERSION ||
+            node_.tree().schema_hash() != SCHEMA_HASH) {
+            return nullptr;
+        }
         return node_.as_payload<expr::Identifier>("expr", static_cast<uint16_t>(ExprTag::Identifier));
     }
 
     const expr::Literal* as_literal() const noexcept {
+        if (node_.tree().abi_version() != ABI_VERSION ||
+            node_.tree().schema_hash() != SCHEMA_HASH) {
+            return nullptr;
+        }
         return node_.as_payload<expr::Literal>("expr", static_cast<uint16_t>(ExprTag::Literal));
     }
 
     const expr::BinaryOp* as_binary_op() const noexcept {
+        if (node_.tree().abi_version() != ABI_VERSION ||
+            node_.tree().schema_hash() != SCHEMA_HASH) {
+            return nullptr;
+        }
         return node_.as_payload<expr::BinaryOp>("expr", static_cast<uint16_t>(ExprTag::BinaryOp));
     }
 
     const expr::Case* as_case() const noexcept {
+        if (node_.tree().abi_version() != ABI_VERSION ||
+            node_.tree().schema_hash() != SCHEMA_HASH) {
+            return nullptr;
+        }
         return node_.as_payload<expr::Case>("expr", static_cast<uint16_t>(ExprTag::Case));
     }
 
     const expr::Cast* as_cast() const noexcept {
+        if (node_.tree().abi_version() != ABI_VERSION ||
+            node_.tree().schema_hash() != SCHEMA_HASH) {
+            return nullptr;
+        }
         return node_.as_payload<expr::Cast>("expr", static_cast<uint16_t>(ExprTag::Cast));
     }
 
@@ -393,6 +456,9 @@ private:
 };
 
 inline const CodeLocation* as_code_location(dbt_asdl::Node node) noexcept {
+    if (node.tree().abi_version() != ABI_VERSION || node.tree().schema_hash() != SCHEMA_HASH) {
+        return nullptr;
+    }
     return node.as_product<CodeLocation>("code_location");
 }
 
@@ -401,6 +467,9 @@ inline const CodeLocation* as_code_location(dbt_asdl::TreeView tree) noexcept {
 }
 
 inline const Span* as_span(dbt_asdl::Node node) noexcept {
+    if (node.tree().abi_version() != ABI_VERSION || node.tree().schema_hash() != SCHEMA_HASH) {
+        return nullptr;
+    }
     return node.as_product<Span>("span");
 }
 
@@ -409,7 +478,8 @@ inline const Span* as_span(dbt_asdl::TreeView tree) noexcept {
 }
 
 inline std::optional<DataTypeView> as_data_type(dbt_asdl::Node node) noexcept {
-    if (node.tree().type_by_name("data_type") != node.type_index()) {
+    if (node.tree().abi_version() != ABI_VERSION ||
+        node.tree().type_by_name("data_type") != node.type_index()) {
         return std::nullopt;
     }
     return DataTypeView(node);
@@ -420,7 +490,9 @@ inline const DataType* as_data_type(dbt_asdl::TreeView tree) noexcept {
 }
 
 inline std::optional<LiteralView> as_literal(dbt_asdl::Node node) noexcept {
-    if (node.tree().type_by_name("literal") != node.type_index()) {
+    if (node.tree().abi_version() != ABI_VERSION ||
+        node.tree().schema_hash() != SCHEMA_HASH ||
+        node.tree().type_by_name("literal") != node.type_index()) {
         return std::nullopt;
     }
     return LiteralView(node);
@@ -430,8 +502,11 @@ inline const Literal* as_literal(dbt_asdl::TreeView tree) noexcept {
     return tree.as_root<Literal>(ABI_VERSION, SCHEMA_HASH, ty::LITERAL);
 }
 
-inline const WhenThen* as_when_then(dbt_asdl::Node node) noexcept {
-    return node.as_product<WhenThen>("when_then");
+inline const stable::WhenThen* as_when_then(dbt_asdl::Node node) noexcept {
+    if (node.tree().abi_version() != ABI_VERSION) {
+        return nullptr;
+    }
+    return node.as_product<stable::WhenThen>("when_then");
 }
 
 inline const WhenThen* as_when_then(dbt_asdl::TreeView tree) noexcept {
@@ -439,7 +514,9 @@ inline const WhenThen* as_when_then(dbt_asdl::TreeView tree) noexcept {
 }
 
 inline std::optional<ExprView> as_expr(dbt_asdl::Node node) noexcept {
-    if (node.tree().type_by_name("expr") != node.type_index()) {
+    if (node.tree().abi_version() != ABI_VERSION ||
+        node.tree().schema_hash() != SCHEMA_HASH ||
+        node.tree().type_by_name("expr") != node.type_index()) {
         return std::nullopt;
     }
     return ExprView(node);
@@ -450,6 +527,9 @@ inline const Expr* as_expr(dbt_asdl::TreeView tree) noexcept {
 }
 
 inline const File* as_file(dbt_asdl::Node node) noexcept {
+    if (node.tree().abi_version() != ABI_VERSION || node.tree().schema_hash() != SCHEMA_HASH) {
+        return nullptr;
+    }
     return node.as_product<File>("file");
 }
 

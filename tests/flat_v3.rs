@@ -362,6 +362,10 @@ unsafe extern "C" {
     fn cpp_inspect_expr_root(raw: *mut dbt_asdl::FlatTree) -> i32;
 
     fn cpp_test_abi_and_primitives() -> i32;
+
+    fn cpp_inspect_borrowed_const_tree(raw: *const dbt_asdl::FlatTree) -> i32;
+
+    fn cpp_test_schema_drift_guards(exact_raw: *const dbt_asdl::FlatTree) -> i32;
 }
 
 #[test]
@@ -479,4 +483,11 @@ fn cpp_shim_inspects_and_walks_v3_arena_tree() {
     assert_eq!(unsafe { cpp_inspect_expr_root(expr_raw) }, 0);
 
     assert_eq!(unsafe { cpp_test_abi_and_primitives() }, 0);
+
+    let owned_tree: Tree<'static> =
+        Tree::try_build_owned::<arena::File<'_>, String>(String::from("db SELECT 1"), parse_mini)
+            .expect("Tree::try_build_owned succeeds");
+    assert_eq!(unsafe { cpp_inspect_borrowed_const_tree(owned_tree.as_raw()) }, 0);
+    assert_eq!(unsafe { cpp_test_schema_drift_guards(owned_tree.as_raw()) }, 0);
+    assert_eq!(owned_tree.to_sexpr(), expected_sexpr);
 }

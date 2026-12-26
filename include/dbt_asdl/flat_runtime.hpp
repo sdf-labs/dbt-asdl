@@ -782,6 +782,9 @@ struct NodeRecord {
 
 inline NodeRecord node_record(const FlatTree* flat, uint16_t ty, const uint8_t* ptr) noexcept {
     const FlatSchema* s = flat->schema;
+    if (ty >= s->type_count || ptr == nullptr) {
+        return NodeRecord{nullptr, FieldSlice(), nullptr};
+    }
     const FlatTypeInfo& t = s->types[ty];
     const FlatFieldInfo* all_fields = s->fields;
     auto kind = flat_type_kind_from_u8(t.kind);
@@ -794,7 +797,14 @@ inline NodeRecord node_record(const FlatTree* flat, uint16_t ty, const uint8_t* 
     }
     if (kind == FlatTypeKind::Sum) {
         uint16_t tag = read_unaligned<uint16_t>(ptr);
-        const FlatCtorInfo& ctor = s->ctors[static_cast<size_t>(t.ctor_off) + tag];
+        if (tag >= t.ctor_count) {
+            return NodeRecord{nullptr, FieldSlice(), nullptr};
+        }
+        size_t ctor_idx = static_cast<size_t>(t.ctor_off) + tag;
+        if (ctor_idx >= s->ctor_count) {
+            return NodeRecord{nullptr, FieldSlice(), nullptr};
+        }
+        const FlatCtorInfo& ctor = s->ctors[ctor_idx];
         if (ctor.payload_size == NONE_U16) {
             return NodeRecord{nullptr, FieldSlice(), &ctor};
         }
@@ -1072,10 +1082,44 @@ struct SimpleSumVal {
 
 class TreeView {
 public:
-    constexpr explicit TreeView(FlatTree* raw) noexcept : raw_(raw) {}
+    static std::optional<TreeView> from_raw(
+        const FlatTree* raw,
+        AbiError* err_out = nullptr
+    ) noexcept {
+        if (raw == nullptr) {
+            if (err_out) {
+                *err_out = AbiError::null_tree();
+            }
+            return std::nullopt;
+        }
+        const FlatSchema* schema = raw->schema;
+        if (schema == nullptr) {
+            if (err_out) {
+                *err_out = AbiError::null_schema();
+            }
+            return std::nullopt;
+        }
+        if (schema->runtime_abi_version != RUNTIME_ABI_VERSION) {
+            if (err_out) {
+                *err_out = AbiError::runtime_abi_version(
+                    schema->runtime_abi_version,
+                    RUNTIME_ABI_VERSION
+                );
+            }
+            return std::nullopt;
+        }
+        if (raw->root_ptr == nullptr) {
+            if (err_out) {
+                *err_out = AbiError::null_tree();
+            }
+            return std::nullopt;
+        }
+        return TreeView(raw);
+    }
 
-    constexpr FlatTree* raw() const noexcept { return raw_; }
+    constexpr explicit TreeView(const FlatTree* raw) noexcept : raw_(raw) {}
 
+    constexpr const FlatTree* raw() const noexcept { return raw_; }
     uint32_t runtime_abi_version() const noexcept { return raw_->schema->runtime_abi_version; }
 
     uint32_t abi_version() const noexcept { return raw_->schema->abi_version; }
@@ -1132,8 +1176,15 @@ public:
     }
 
     std::optional<uint16_t> sum_tag(uint16_t ty, const uint8_t* ptr) const noexcept {
-        const FlatTypeInfo& t = raw_->schema->types[ty];
-        if (flat_type_kind_from_u8(t.kind) != FlatTypeKind::Sum || ptr == nullptr) {
+        if (raw_ == nullptr || raw_->schema == nullptr || ptr == nullptr) {
+            return std::nullopt;
+        }
+        const FlatSchema* s = raw_->schema;
+        if (ty >= s->type_count) {
+            return std::nullopt;
+        }
+        const FlatTypeInfo& t = s->types[ty];
+        if (flat_type_kind_from_u8(t.kind) != FlatTypeKind::Sum) {
             return std::nullopt;
         }
         return detail::read_unaligned<uint16_t>(ptr);
@@ -1143,8 +1194,15 @@ public:
         uint16_t ty,
         const uint8_t* ptr
     ) const noexcept {
-        const FlatTypeInfo& t = raw_->schema->types[ty];
-        if (flat_type_kind_from_u8(t.kind) != FlatTypeKind::Product || ptr == nullptr) {
+        if (raw_ == nullptr || raw_->schema == nullptr || ptr == nullptr) {
+            return std::nullopt;
+        }
+        const FlatSchema* s = raw_->schema;
+        if (ty >= s->type_count) {
+            return std::nullopt;
+        }
+        const FlatTypeInfo& t = s->types[ty];
+        if (flat_type_kind_from_u8(t.kind) != FlatTypeKind::Product) {
             return std::nullopt;
         }
         return std::pair<const uint8_t*, size_t>{ptr, static_cast<size_t>(t.record_size)};
@@ -1155,16 +1213,26 @@ public:
         const uint8_t* ptr,
         uint16_t tag
     ) const noexcept {
+        if (raw_ == nullptr || raw_->schema == nullptr || ptr == nullptr) {
+            return std::nullopt;
+        }
         const FlatSchema* s = raw_->schema;
+        if (ty >= s->type_count) {
+            return std::nullopt;
+        }
         const FlatTypeInfo& t = s->types[ty];
-        if (flat_type_kind_from_u8(t.kind) != FlatTypeKind::Sum || ptr == nullptr) {
+        if (flat_type_kind_from_u8(t.kind) != FlatTypeKind::Sum) {
             return std::nullopt;
         }
         uint16_t node_tag = detail::read_unaligned<uint16_t>(ptr);
         if (node_tag != tag || tag >= t.ctor_count) {
             return std::nullopt;
         }
-        const FlatCtorInfo& ctor = s->ctors[static_cast<size_t>(t.ctor_off) + tag];
+        size_t ctor_idx = static_cast<size_t>(t.ctor_off) + tag;
+        if (ctor_idx >= s->ctor_count) {
+            return std::nullopt;
+        }
+        const FlatCtorInfo& ctor = s->ctors[ctor_idx];
         if (ctor.payload_size == NONE_U16) {
             return std::nullopt;
         }
@@ -1203,38 +1271,13 @@ public:
     inline std::string to_sexpr() const;
 
 protected:
-    FlatTree* raw_;
+    const FlatTree* raw_;
 };
 
 class Tree final : public TreeView {
 public:
     static std::optional<Tree> from_raw(FlatTree* raw, AbiError* err_out = nullptr) noexcept {
-        if (raw == nullptr) {
-            if (err_out) {
-                *err_out = AbiError::null_tree();
-            }
-            return std::nullopt;
-        }
-        const FlatSchema* schema = raw->schema;
-        if (schema == nullptr) {
-            if (err_out) {
-                *err_out = AbiError::null_schema();
-            }
-            return std::nullopt;
-        }
-        if (schema->runtime_abi_version != RUNTIME_ABI_VERSION) {
-            if (err_out) {
-                *err_out = AbiError::runtime_abi_version(
-                    schema->runtime_abi_version,
-                    RUNTIME_ABI_VERSION
-                );
-            }
-            return std::nullopt;
-        }
-        if (raw->root_ptr == nullptr) {
-            if (err_out) {
-                *err_out = AbiError::null_tree();
-            }
+        if (!TreeView::from_raw(raw, err_out).has_value()) {
             return std::nullopt;
         }
         return Tree(raw);
@@ -1248,7 +1291,7 @@ public:
     Tree& operator=(Tree&& other) noexcept {
         if (this != &other) {
             if (raw_ != nullptr && raw_->release != nullptr) {
-                raw_->release(raw_);
+                raw_->release(const_cast<FlatTree*>(raw_));
             }
             raw_ = other.raw_;
             other.raw_ = nullptr;
@@ -1258,12 +1301,12 @@ public:
 
     ~Tree() {
         if (raw_ != nullptr && raw_->release != nullptr) {
-            raw_->release(raw_);
+            raw_->release(const_cast<FlatTree*>(raw_));
         }
     }
 
     FlatTree* into_raw() noexcept {
-        FlatTree* ptr = raw_;
+        FlatTree* ptr = const_cast<FlatTree*>(raw_);
         raw_ = nullptr;
         return ptr;
     }
@@ -1274,7 +1317,7 @@ private:
 
 class Node {
 public:
-    constexpr Node(FlatTree* raw, const uint8_t* ptr, uint16_t ty) noexcept
+    constexpr Node(const FlatTree* raw, const uint8_t* ptr, uint16_t ty) noexcept
         : raw_(raw), ptr_(ptr), ty_(ty) {}
 
     constexpr TreeView tree() const noexcept { return TreeView(raw_); }
@@ -1284,6 +1327,9 @@ public:
     constexpr const uint8_t* as_ptr() const noexcept { return ptr_; }
 
     std::string_view type_name() const noexcept {
+        if (ty_ >= raw_->schema->type_count) {
+            return std::string_view();
+        }
         return raw_->schema->resolve_name(raw_->schema->types[ty_].name);
     }
 
@@ -1296,11 +1342,18 @@ public:
     }
 
     std::optional<uint32_t> kind_id() const noexcept {
-        const FlatTypeInfo& t = raw_->schema->types[ty_];
+        const FlatSchema* s = raw_->schema;
+        if (ty_ >= s->type_count || ptr_ == nullptr) {
+            return std::nullopt;
+        }
+        const FlatTypeInfo& t = s->types[ty_];
         if (flat_type_kind_from_u8(t.kind) != FlatTypeKind::Sum) {
             return std::nullopt;
         }
         uint16_t tag = detail::read_unaligned<uint16_t>(ptr_);
+        if (tag >= t.ctor_count) {
+            return std::nullopt;
+        }
         return static_cast<uint32_t>(t.ctor_off) + static_cast<uint32_t>(tag);
     }
 
@@ -1343,7 +1396,7 @@ public:
     inline std::string to_sexpr() const;
 
 private:
-    FlatTree* raw_;
+    const FlatTree* raw_;
     const uint8_t* ptr_;
     uint16_t ty_;
 };
@@ -1353,7 +1406,7 @@ public:
     class Iterator;
 
     constexpr SeqView(
-        FlatTree* raw,
+        const FlatTree* raw,
         const uint8_t* data_ptr,
         uint32_t len,
         uint16_t elem_ty
@@ -1378,7 +1431,7 @@ public:
     inline Iterator end() const noexcept;
 
 private:
-    FlatTree* raw_;
+    const FlatTree* raw_;
     const uint8_t* data_ptr_;
     uint32_t len_;
     uint16_t elem_ty_;
@@ -1545,7 +1598,7 @@ private:
 namespace detail {
 
 inline Value read_field(
-    FlatTree* flat,
+    const FlatTree* flat,
     const uint8_t* base,
     const FlatFieldInfo& f
 ) noexcept {
@@ -1818,7 +1871,7 @@ inline void write_node(Node node, std::string& out) {
     }
 
     FieldSlice fields = node.fields();
-    FlatTree* flat = node.tree().raw();
+    const FlatTree* flat = node.tree().raw();
     const FlatSchema* s = flat->schema;
 
     std::vector<std::pair<size_t, Value>> rendered;
@@ -1942,6 +1995,10 @@ static_assert(sizeof(void*) != 8 || (sizeof(ArenaList<uint8_t>) == 16 && alignof
 static_assert(sizeof(void*) != 8 || (sizeof(ArenaList<int32_t>) == 24 && alignof(ArenaList<int32_t>) == 8));
 static_assert(sizeof(void*) != 8 || (sizeof(ArenaList<const uint8_t*>) == 32 && alignof(ArenaList<const uint8_t*>) == 8));
 static_assert(sizeof(void*) != 8 || (sizeof(ArenaList<Str>) == 56 && alignof(ArenaList<Str>) == 8));
+static_assert(std::is_standard_layout_v<ArenaList<uint8_t>>);
+static_assert(std::is_standard_layout_v<ArenaList<int32_t>>);
+static_assert(std::is_standard_layout_v<ArenaList<const uint8_t*>>);
+static_assert(std::is_standard_layout_v<ArenaList<Str>>);
 static_assert(sizeof(void*) != 8 || (sizeof(FlatTree) == 32 && alignof(FlatTree) == 8));
 static_assert(
     sizeof(void*) != 8 ||
