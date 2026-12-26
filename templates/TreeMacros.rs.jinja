@@ -1,4 +1,7 @@
 {%- macro struct_and_partial_eq(node, tp="") -%}
+{%- if node.repr_c %}
+#[repr(C)]
+{% endif -%}
 #[derive({{ node.derives | join(", ") }})]
 pub struct {{ node.rust_name }}{{ tp }} {
     {% for f in node.fields %}

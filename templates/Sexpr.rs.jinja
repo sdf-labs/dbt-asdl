@@ -38,10 +38,10 @@ impl Sexpr for arena::{{ item.rust_name }} {
 
 use dbt_asdl::Sexpr;
 {% if has_shared %}
-use crate::shared::*;
+use super::shared::*;
 {% endif %}
-use crate::gen_views::*;
-use crate::{arena, owned};
+use super::gen_views::*;
+use super::{arena, owned};
 {% for item in items %}
 
 {% if item.kind == "simple_sum" %}

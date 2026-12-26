@@ -8,20 +8,15 @@ The parser reads an ASDL specification and validates all type and constructor de
 
 The Rust tree backend (`dbt_asdl::codegen::rust::generate_trees`) writes five source files from one `.asdl` input file:
 
-- `<stem>.rs`: shared types (fieldless enums and plain copyable structs).
-- `<stem>_arena.rs`: the arena-allocated tree, which uses a `bumpalo` arena lifetime.
-- `<stem>_owned.rs`: the self-owned tree, which uses `Box` links and standard `Vec` containers.
+- `<stem>.rs`: shared `#[repr(C)]` types (fieldless `#[repr(u8)]` enums and lifetime-free plain structs).
+- `<stem>_arena.rs`: the `#[repr(C)]` arena-allocated tree, which uses `dbt_asdl::Arena` and generated `&'a Arena` constructors.
+- `<stem>_owned.rs`: the self-owned tree, which uses `Box` links, `Box<str>` strings, and standard `Vec` containers.
 - `<stem>_views.rs`: the read-only view API over both tree representations.
-- `<stem>_sexpr.rs`: the [`dbt_asdl::Sexpr`] implementations for the generated AST types.
+- `<stem>_sexpr.rs`: the `dbt_asdl::Sexpr` implementations for the generated AST types.
 
-The flat Rust backend (`dbt_asdl::codegen::rust::generate_flat`) writes two source files for a stable `#[repr(C)]` ABI across shared library and language boundaries:
+The flat Rust backend (`dbt_asdl::codegen::rust::generate_flat`) writes one source file (`<dst>`) for a zero-copy `#[repr(C)]` ABI across shared library and language boundaries. This file contains `ArenaRoot` implementations for `O(1)` `FlatTree` export, constructor tag enums, `@stable` typed projections, layout freeze output, and `FlatSchema` descriptor tables.
 
-- `<dst>`: `#[repr(C)]` record structs, typed node reference newtypes, constructor tag enums, `TreeBuilder`, `@stable` typed projections, layout freeze dump, and schema descriptor tables.
-- `gen_convert.rs`: functions that convert an arena or owned AST (through the read-only view API) into the flat boundary representation.
-
-The flat C++ backend (`dbt_asdl::codegen::cpp::generate_flat`) writes one C++17 header file for flat tree consumers:
-
-- `<dst>`: C-compatible record structs, typed `<Type>Ref` handles, tag enums, `<Type>View` classes, and `as_<type>` projection functions for all ASDL types.
+The flat C++ backend (`dbt_asdl::codegen::cpp::generate_flat`) writes one C++17 header file for flat tree consumers. This header provides direct `#[repr(C)]` C++ mirrors, `as_<root>(TreeView)` fast-path casts, drift-safe `stable::*` projections, and `Node`-cursor `<Type>View` classes.
 
 The C++ runtime header (`include/dbt_asdl/flat_runtime.hpp`) wraps `*mut FlatTree` in `dbt_asdl::Tree` and `dbt_asdl::TreeView` for untyped and typed tree traversal. `dbt_asdl::codegen::cpp::write_runtime_header` writes `<dbt_asdl/flat_runtime.hpp>` into an include directory for build scripts and SDK bundles.
 
@@ -59,7 +54,7 @@ fn main() {
 
 ### Arena, Owned, and View Trees
 
-The generated source files map to sibling modules in the consumer crate:
+The generated source files map to sibling modules through `super::` paths. You can host them at the crate root or inside a submodule:
 
 ```rust
 pub mod shared {
@@ -71,22 +66,20 @@ pub mod arena {
 pub mod owned {
     include!(concat!(env!("OUT_DIR"), "/gen_owned.rs"));
 }
-pub mod views {
+pub mod gen_views {
     include!(concat!(env!("OUT_DIR"), "/gen_views.rs"));
 }
-mod sexpr {
+mod gen_sexpr {
     include!(concat!(env!("OUT_DIR"), "/gen_sexpr.rs"));
 }
 ```
 
-Both `arena` and `owned` nodes convert into the read-only `views` types (`<Type>Ref<'a>`). A single function over `views` inspects either representation and formats canonical S-expressions through `dbt_asdl::Sexpr`:
+Both `arena` and `owned` nodes convert into the read-only `gen_views` types (`<Type>Ref<'a>`). One function over `gen_views` inspects either representation and formats canonical S-expressions through `dbt_asdl::Sexpr`:
 
 ```rust
-use bumpalo::Bump;
-use bumpalo::collections::Vec as BVec;
-use dbt_asdl::{Identifier, Sexpr};
+use dbt_asdl::{Arena, ArenaStr, Sexpr, arena_list};
+use gen_views::{ExprKind, ExprRef};
 use shared::Span;
-use views::{ExprKind, ExprRef};
 
 fn count_parts(expr: ExprRef<'_>) -> usize {
     match expr.kind() {
@@ -100,53 +93,59 @@ fn count_parts(expr: ExprRef<'_>) -> usize {
 }
 
 fn example(span: Span) {
-    let b = Bump::new();
-    let arena_expr: arena::ExprRef<'_> = b.alloc(arena::Expr::Identifier(
-        b.alloc(arena::expr::Identifier {
-            span,
-            parts: BVec::from_iter_in([Identifier::from("t"), Identifier::from("a")], &b),
-        }),
-    ));
+    let arena = Arena::new();
+    let arena_expr: arena::ExprRef<'_> = arena::Expr::identifier(
+        &arena,
+        span,
+        arena_list![in &arena; ArenaStr::from_str("t"), ArenaStr::from_str("a")],
+    );
 
     let owned_expr = owned::Expr::Identifier(Box::new(owned::expr::Identifier {
         span,
-        parts: vec![Identifier::from("t"), Identifier::from("a")],
+        parts: vec!["t".into(), "a".into()],
     }));
 
     assert_eq!(count_parts(ExprRef::from(arena_expr)), 2);
     assert_eq!(count_parts(ExprRef::from(&owned_expr)), 2);
+    assert_eq!(arena_expr.to_owned(), owned_expr);
+    assert_eq!(owned_expr.to_arena(&arena), arena_expr);
     assert_eq!(arena_expr.to_sexpr(), "(Identifier (parts [\"t\" \"a\"]))");
 }
 ```
 
 ### Flat Tree in Rust
 
-`gen_convert.rs` lowers any view node into a `TreeBuilder`, and `TreeBuilder::finish` freezes the tree with the last pushed node as the root. On the consumer side, `dbt_asdl::Tree::from_raw` wraps the pointer in an RAII handle with untyped `Node` cursors and `@stable` typed projections (`StableNodeExt`):
+Because the `arena` AST is `#[repr(C)]`, `dbt_asdl::Tree::build` wraps the `Arena` in a `FlatTree` in `O(1)` time. Slices of the input SQL string borrow directly from `src` with no copy.
+
+When the producer and consumer share the same schema hash, `tree.as_root` casts directly to `&'t arena::File<'t>` in `O(1)` time. Across drifted schemas with the same `ABI_VERSION`, `dbt_asdl::Node` cursors, `StableNodeExt`, and `tree.port_node` provide safe typed access:
 
 ```rust
 pub mod gen_flat {
-    pub mod ast {
-        pub use crate::shared::*;
-        pub use crate::views::*;
-    }
     include!(concat!(env!("OUT_DIR"), "/gen_flat.rs"));
-    include!(concat!(env!("OUT_DIR"), "/gen_convert.rs"));
 }
 
-fn inspect_flat_in_rust(file: views::FileRef<'_>) {
+fn inspect_flat_in_rust(sql: &str) {
+    use dbt_asdl::{ArenaStr, OptBool, OptByte, Tree, Value, arena_list};
     use gen_flat::{DataTypeTag, StableNodeExt};
 
-    let mut b = gen_flat::TreeBuilder::new();
-    gen_flat::lower_file(&mut b, file);
-    let raw: *mut dbt_asdl::FlatTree = b.finish();
-    let tree = unsafe { dbt_asdl::Tree::from_raw(raw) }.expect("valid flat tree");
+    let tree = Tree::build::<arena::File<'_>>(sql, |arena, src| {
+        let span = shared::Span::default();
+        let ident = arena::Expr::identifier(arena, span, arena_list![in arena; ArenaStr::from_str(src)]);
+        let int_ty = arena::DataType::int(arena, span, false, OptBool::NONE, OptByte::some(64));
+        let cast = arena::Expr::cast(arena, span, ident, int_ty, arena_list![], arena_list![], arena_list![]);
+        arena::File::new(arena, arena_list![in arena; &*cast], arena_list![])
+    });
 
-    let root: dbt_asdl::Node<'_> = tree.root();
-    if let Some(dbt_asdl::Value::Seq(exprs)) = root.field("exprs") {
+    if let Some(file) = tree.as_root::<arena::File<'_>>() {
+        assert_eq!(file.exprs.len(), 1);
+    }
+
+    let root = tree.root();
+    if let Some(Value::Seq(exprs)) = root.field("exprs") {
         for item in exprs.iter() {
-            if let dbt_asdl::Value::Node(expr_node) = item
+            if let Value::Node(expr_node) = item
                 && expr_node.kind() == Some("Cast")
-                && let Some(dbt_asdl::Value::Node(to_node)) = expr_node.field("to")
+                && let Some(Value::Node(to_node)) = expr_node.field("to")
                 && let Some(dt) = to_node.as_data_type()
                 && dt.tag() == Some(DataTypeTag::Int)
             {
@@ -157,6 +156,8 @@ fn inspect_flat_in_rust(file: views::FileRef<'_>) {
     }
 }
 ```
+
+To export a parser from a `cdylib`, use `dbt_asdl::export_sql_dialect!` with a `fn<'a>(&'a Arena, &'a str) -> Result<arena::FileRef<'a>, String>` function. On the host side, load the library with `dbt_asdl::Dialect::load`. Then call `dialect.parse(&sql)` for a borrowed `Tree<'src>`, or call `dialect.parse_owned(sql)` for a zero-copy `Tree<'static>`.
 
 ## C++ Build
 
@@ -175,7 +176,7 @@ cc = "1"
 dbt-asdl = "2.0"
 ```
 
-2. Generate the flat Rust AST, the C++ runtime header, and the flat C++ AST header in `build.rs`:
+2. Generate the Rust AST, the flat Rust ABI, the C++ runtime header, and the flat C++ header in `build.rs`:
 
 ```rust
 use std::env;
@@ -244,22 +245,30 @@ target_link_libraries(my_consumer PRIVATE dbt_asdl::dbt_asdl)
 
 ## C++ API Usage
 
-The Rust producer lowers an AST into a `TreeBuilder`, calls `TreeBuilder::finish` to obtain a `*mut dbt_asdl::FlatTree`, and passes the pointer to C++:
+The Rust producer builds a `Tree` directly in an `Arena`, extracts the raw `*mut dbt_asdl::FlatTree`, and passes it to C++ while `sql` remains live:
 
 ```rust
 unsafe extern "C" {
     fn inspect_tree(raw: *mut dbt_asdl::FlatTree) -> i64;
 }
 
-pub fn run_cpp_consumer(file: views::FileRef<'_>) -> i64 {
-    let mut b = gen_flat::TreeBuilder::new();
-    gen_flat::lower_file(&mut b, file);
-    let raw: *mut dbt_asdl::FlatTree = b.finish();
+pub fn run_cpp_consumer(sql: &str) -> i64 {
+    let tree = dbt_asdl::Tree::build::<arena::File<'_>>(sql, |arena, src| {
+        let ident = arena::Expr::identifier(
+            arena,
+            shared::Span::default(),
+            dbt_asdl::arena_list![in arena; dbt_asdl::ArenaStr::from_str(src)],
+        );
+        arena::File::new(arena, dbt_asdl::arena_list![in arena; &*ident], dbt_asdl::arena_list![])
+    });
+    let raw = tree.into_raw().expect("borrowed tree converts to raw");
     unsafe { inspect_tree(raw) }
 }
 ```
 
-On the C++ side, `dbt_asdl::Tree::from_raw` validates the runtime ABI version and takes ownership of the `FlatTree*`. Its destructor calls `release` automatically. When the caller retains ownership, `dbt_asdl::TreeView::from_raw` creates a borrow view without a destructor.
+On the C++ side, `dbt_asdl::Tree::from_raw` validates the runtime ABI version and takes ownership of the `FlatTree*`. Its destructor calls `release` automatically. When the caller retains ownership, `dbt_asdl::TreeView::from_raw(const FlatTree*)` creates a non-owning view without a destructor.
+
+For an exact schema match, `mini_sql::as_file(tree)` validates `ABI_VERSION` and `SCHEMA_HASH` and returns a direct `const mini_sql::File*` pointer. Across drifted schemas, use `dbt_asdl::Node` cursors and `@stable` projections such as `mini_sql::as_data_type(node)`.
 
 ```cpp
 #include <dbt_asdl/flat_runtime.hpp>
@@ -272,54 +281,19 @@ extern "C" int64_t inspect_tree(dbt_asdl::FlatTree* raw) {
     }
     dbt_asdl::Tree tree = std::move(*tree_opt);
 
-    if (!dbt_asdl::validate_schema(*tree.raw()->schema, mini_sql::ABI_VERSION) ||
-        tree.schema_hash() != mini_sql::SCHEMA_HASH) {
+    const mini_sql::File* file = mini_sql::as_file(tree);
+    if (!file) {
         return -2;
     }
 
-    dbt_asdl::Node root = tree.root();
-    const mini_sql::File* file = mini_sql::as_file(root);
-    if (!file) {
-        return -3;
-    }
-
-    auto exprs_opt = tree.seq("expr", file->exprs);
-    if (!exprs_opt) {
-        return -4;
-    }
-    dbt_asdl::SeqView exprs = *exprs_opt;
-
     int64_t total = 0;
-    for (dbt_asdl::Value item : exprs) {
-        auto expr_node = item.as_node();
-        if (!expr_node) {
-            continue;
-        }
-        std::optional<mini_sql::ExprView> expr = mini_sql::as_expr(*expr_node);
-        if (!expr || !expr->tag()) {
-            continue;
-        }
-
-        switch (*expr->tag()) {
-            case mini_sql::ExprTag::Literal: {
-                const mini_sql::expr::Literal* lit_ctor = expr->as_literal();
-                auto lit = mini_sql::as_literal(tree, lit_ctor->value);
-                if (lit && lit->tag() == mini_sql::LiteralTag::Number) {
-                    if (auto text = tree.str(lit->as_number()->text)) {
-                        total += static_cast<int64_t>(text->size());
-                    }
-                }
-                break;
+    for (const mini_sql::Expr* expr : file->exprs) {
+        if (const mini_sql::expr::Literal* lit_ctor = expr->as_literal()) {
+            if (const mini_sql::literal::Number* num = lit_ctor->value->as_number()) {
+                total += static_cast<int64_t>(num->text.size());
             }
-            case mini_sql::ExprTag::Identifier: {
-                const mini_sql::expr::Identifier* id = expr->as_identifier();
-                if (auto parts = tree.seq("identifier", id->parts)) {
-                    total += static_cast<int64_t>(parts->len());
-                }
-                break;
-            }
-            default:
-                break;
+        } else if (const mini_sql::expr::Identifier* id = expr->as_identifier()) {
+            total += static_cast<int64_t>(id->parts.size());
         }
     }
 
