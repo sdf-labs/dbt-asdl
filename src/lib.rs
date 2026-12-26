@@ -295,15 +295,16 @@ module Edge {
         let flat = generate_flat_from_module(&scalar_and_simple_sum_seq, "m.asdl", fnv1a64(b""))
             .expect("scalar and simple-sum sequences are supported");
         assert!(flat.contains("ops: ArenaList<op(u8)>"));
-        assert!(flat.contains("unsafe impl ArenaRoot for crate::arena::P<'_>"));
-        assert!(flat.contains("unsafe impl ArenaRoot for crate::arena::File<'_>"));
-        assert!(flat.contains("enc: FlatEnc::InlineNode as u8,"));
-        assert!(flat.contains("enc: FlatEnc::Seq as u8,"));
+        assert!(flat.contains("unsafe impl dbt_asdl::ArenaRoot for crate::arena::P<'_>"));
+        assert!(flat.contains("unsafe impl dbt_asdl::ArenaRoot for crate::arena::File<'_>"));
+        assert!(flat.contains("enc: dbt_asdl::FlatEnc::InlineNode as u8,"));
+        assert!(flat.contains("enc: dbt_asdl::FlatEnc::Seq as u8,"));
+        assert!(!flat.contains("use dbt_asdl::*;"));
 
         let without_file = parse_str("module M { p = (int x) }").unwrap();
         let flat_no_file = generate_flat_from_module(&without_file, "m.asdl", fnv1a64(b""))
             .expect("flat layout does not require a 'file' root type");
-        assert!(flat_no_file.contains("unsafe impl ArenaRoot for crate::shared::P"));
+        assert!(flat_no_file.contains("unsafe impl dbt_asdl::ArenaRoot for crate::shared::P"));
 
         let empty_prod = parse_str("module M { empty = () }").unwrap();
         assert_eq!(
@@ -402,9 +403,9 @@ module Edge {
 
         let flat =
             generate_flat_from_module(&module, "m.asdl", fnv1a64(b"")).expect("flat codegen");
-        assert!(flat.contains("payload_size: NONE_U16,"));
+        assert!(flat.contains("payload_size: dbt_asdl::NONE_U16,"));
         assert!(flat.contains("variant 1: Empty (bare)"));
-        assert!(flat.contains("unsafe impl ArenaRoot for crate::arena::Expr<'_>"));
+        assert!(flat.contains("unsafe impl dbt_asdl::ArenaRoot for crate::arena::Expr<'_>"));
 
         let cpp =
             generate_cpp_flat_from_module(&module, "m.asdl", fnv1a64(b"")).expect("cpp codegen");

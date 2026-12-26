@@ -411,22 +411,52 @@ impl<T: SimpleSum + Sexpr> Sexpr for OptEnum<T> {
     }
 }
 
-/// Opaque non-null pointer to a child AST node across a `@stable` projection boundary.
+/// Marker trait naming the ASDL target type of a [`PortRef`] or [`OptPortRef`].
+pub trait PortTarget {
+    /// ASDL type name (for example `"expr"` or `"data_type"`).
+    const TYPE_NAME: &'static str;
+}
+
+/// Opaque non-null pointer to a child AST node of target type `T` across a `@stable` boundary.
 ///
 /// Convert this value to a [`Node`] cursor with [`Tree::port_node`] or [`TreeView::port_node`].
 #[repr(transparent)]
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct PortRef<'t> {
+pub struct PortRef<'t, T: ?Sized = ()> {
     ptr: NonNull<u8>,
-    _marker: PhantomData<&'t ()>,
+    _marker: PhantomData<(&'t (), *const T)>,
 }
 
-// SAFETY: `PortRef<'t>` is an immutable pointer into a frozen tree alive for `'t`.
-unsafe impl Send for PortRef<'_> {}
+// SAFETY: `PortRef<'t, T>` is an immutable pointer into a frozen tree alive for `'t`.
+unsafe impl<T: ?Sized> Send for PortRef<'_, T> {}
 // SAFETY: See the `Send` implementation.
-unsafe impl Sync for PortRef<'_> {}
+unsafe impl<T: ?Sized> Sync for PortRef<'_, T> {}
 
-impl<'t> PortRef<'t> {
+impl<T: ?Sized> Clone for PortRef<'_, T> {
+    #[inline]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T: ?Sized> Copy for PortRef<'_, T> {}
+
+impl<T: ?Sized> PartialEq for PortRef<'_, T> {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.ptr == other.ptr
+    }
+}
+
+impl<T: ?Sized> Eq for PortRef<'_, T> {}
+
+impl<T: ?Sized> std::hash::Hash for PortRef<'_, T> {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.ptr.hash(state);
+    }
+}
+
+impl<'t, T: ?Sized> PortRef<'t, T> {
     /// Returns the raw address of the referenced node.
     #[inline]
     pub const fn as_ptr(self) -> *const u8 {
@@ -434,29 +464,53 @@ impl<'t> PortRef<'t> {
     }
 }
 
-impl std::fmt::Debug for PortRef<'_> {
+impl<T: ?Sized> std::fmt::Debug for PortRef<'_, T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("PortRef").field(&self.ptr).finish()
     }
 }
 
-/// Optional opaque pointer to a child AST node across a `@stable` projection boundary.
+/// Optional opaque pointer to a child AST node of target type `T` across a `@stable` boundary.
 ///
 /// A null pointer represents `None`. Convert this value to `Option<Node>` with
 /// [`Tree::opt_port_node`] or [`TreeView::opt_port_node`].
 #[repr(transparent)]
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct OptPortRef<'t> {
+pub struct OptPortRef<'t, T: ?Sized = ()> {
     ptr: *const u8,
-    _marker: PhantomData<Option<&'t ()>>,
+    _marker: PhantomData<(Option<&'t ()>, *const T)>,
 }
 
-// SAFETY: `OptPortRef<'t>` is an immutable optional pointer into a frozen tree alive for `'t`.
-unsafe impl Send for OptPortRef<'_> {}
+// SAFETY: `OptPortRef<'t, T>` is an immutable optional pointer into a frozen tree alive for `'t`.
+unsafe impl<T: ?Sized> Send for OptPortRef<'_, T> {}
 // SAFETY: See the `Send` implementation.
-unsafe impl Sync for OptPortRef<'_> {}
+unsafe impl<T: ?Sized> Sync for OptPortRef<'_, T> {}
 
-impl<'t> OptPortRef<'t> {
+impl<T: ?Sized> Clone for OptPortRef<'_, T> {
+    #[inline]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T: ?Sized> Copy for OptPortRef<'_, T> {}
+
+impl<T: ?Sized> PartialEq for OptPortRef<'_, T> {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.ptr == other.ptr
+    }
+}
+
+impl<T: ?Sized> Eq for OptPortRef<'_, T> {}
+
+impl<T: ?Sized> std::hash::Hash for OptPortRef<'_, T> {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.ptr.hash(state);
+    }
+}
+
+impl<'t, T: ?Sized> OptPortRef<'t, T> {
     /// The absent (`None`) port reference.
     pub const NONE: Self = Self {
         ptr: ptr::null(),
@@ -477,7 +531,7 @@ impl<'t> OptPortRef<'t> {
 
     /// Returns `Some(PortRef)` when present, or `None` when null.
     #[inline]
-    pub const fn get(self) -> Option<PortRef<'t>> {
+    pub const fn get(self) -> Option<PortRef<'t, T>> {
         match NonNull::new(self.ptr.cast_mut()) {
             Some(ptr) => Some(PortRef {
                 ptr,
@@ -494,14 +548,14 @@ impl<'t> OptPortRef<'t> {
     }
 }
 
-impl Default for OptPortRef<'_> {
+impl<T: ?Sized> Default for OptPortRef<'_, T> {
     #[inline]
     fn default() -> Self {
         Self::NONE
     }
 }
 
-impl std::fmt::Debug for OptPortRef<'_> {
+impl<T: ?Sized> std::fmt::Debug for OptPortRef<'_, T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         std::fmt::Debug::fmt(&self.get(), f)
     }
@@ -801,7 +855,7 @@ unsafe impl<'a, T: ArenaRoot + 'a> ArenaRootRef<'a> for &'a mut T {
     }
 }
 
-/// Higher-ranked parser callback accepted by [`parse_entry`] and [`export_sql_dialect!`].
+/// Higher-ranked parser callback accepted by [`parse_entry`] and [`crate::export_sql_dialect!`].
 pub trait ArenaParseFn<'a> {
     /// Parses `sql` into `arena` and returns `(root_ptr, root_type, schema)`.
     fn call_parse(
@@ -871,8 +925,8 @@ impl FlatDialect {
 /// The function reads `src[..src_len]` synchronously and returns a [`FlatTree`]
 /// pointer that can borrow from `src[..src_len]`. The caller must keep `src`
 /// valid and unchanged until `release(tree)` returns. On error, the function
-/// writes up to `err_buf_cap` bytes to `err_buf`, stores the byte count in
-/// `err_len`, and returns null.
+/// writes up to `err_buf_cap` bytes to `err_buf`, stores the written byte count
+/// (`<= err_buf_cap`) in `err_len`, and returns null.
 pub type FlatParseFn = unsafe extern "C" fn(
     src: *const u8,
     src_len: usize,
@@ -1006,6 +1060,7 @@ pub unsafe fn validate_schema(schema: &FlatSchema, abi_version: u32) -> Result<(
                 t.field_off,
                 t.field_count,
                 schema.type_count,
+                Some(t.record_size),
             )?;
         }
         if kind == FlatTypeKind::SimpleSum || kind == FlatTypeKind::Sum {
@@ -1021,7 +1076,19 @@ pub unsafe fn validate_schema(schema: &FlatSchema, abi_version: u32) -> Result<(
                 if c.tag != j {
                     return Err(format!("constructor {cname}: tag {} != its position {j}", c.tag));
                 }
-                if kind == FlatTypeKind::Sum {
+                let owner_size = if kind == FlatTypeKind::SimpleSum {
+                    if c.field_count != 0 {
+                        return Err(format!(
+                            "constructor {cname}: simple sum constructor has fields"
+                        ));
+                    }
+                    if c.payload_size != NONE_U16 {
+                        return Err(format!(
+                            "constructor {cname}: simple sum constructor has payload_size"
+                        ));
+                    }
+                    None
+                } else {
                     if c.payload_size == 0 {
                         return Err(format!("constructor {cname}: has zero payload_size"));
                     }
@@ -1030,7 +1097,13 @@ pub unsafe fn validate_schema(schema: &FlatSchema, abi_version: u32) -> Result<(
                             "constructor {cname}: has fields without payload_size"
                         ));
                     }
-                }
+                    if c.field_count == 0 && c.payload_size != NONE_U16 {
+                        return Err(format!(
+                            "constructor {cname}: bare constructor has payload_size"
+                        ));
+                    }
+                    (c.payload_size != NONE_U16).then_some(c.payload_size)
+                };
                 validate_field_range(
                     cname,
                     strings,
@@ -1039,6 +1112,7 @@ pub unsafe fn validate_schema(schema: &FlatSchema, abi_version: u32) -> Result<(
                     c.field_off,
                     c.field_count,
                     schema.type_count,
+                    owner_size,
                 )?;
             }
         }
@@ -1063,6 +1137,7 @@ fn validate_name<'a>(strings: &'a [u8], name: FlatName, what: &str) -> Result<&'
     std::str::from_utf8(bytes).map_err(|e| format!("{what}: name is not valid UTF-8: {e}"))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn validate_field_range(
     owner: &str,
     strings: &[u8],
@@ -1071,6 +1146,7 @@ fn validate_field_range(
     field_off: u16,
     field_count: u16,
     type_count: u16,
+    owner_size: Option<u16>,
 ) -> Result<(), String> {
     let start = field_off as usize;
     let end = start + field_count as usize;
@@ -1081,6 +1157,14 @@ fn validate_field_range(
         let fname = validate_name(strings, f.name, owner)?;
         let enc = FlatEnc::from_u8(f.enc)
             .ok_or_else(|| format!("{owner}.{fname}: unknown encoding {}", f.enc))?;
+        if let Some(size) = owner_size
+            && f.offset >= size
+        {
+            return Err(format!(
+                "{owner}.{fname}: field offset {} exceeds owner size {size}",
+                f.offset
+            ));
+        }
         let references_type = matches!(
             enc,
             FlatEnc::SimpleSum
@@ -1152,11 +1236,15 @@ impl FlatTree {
     }
 
     fn simple_variant_name(&self, ty: u16, tag: u8) -> Option<&str> {
-        let t = self.type_info(ty);
+        let t = self.types().get(ty as usize)?;
+        if FlatTypeKind::from_u8(t.kind) != Some(FlatTypeKind::SimpleSum) {
+            return None;
+        }
+        if (tag as u16) >= t.ctor_count {
+            return None;
+        }
         let ctor = self.ctors().get(t.ctor_off as usize + tag as usize)?;
-        (tag as u16)
-            .lt(&t.ctor_count)
-            .then(|| self.resolve_name(ctor.name))
+        Some(self.resolve_name(ctor.name))
     }
 
     fn elem_layout(&self, elem_ty: u16) -> (usize, usize) {
@@ -1507,34 +1595,45 @@ impl<'src> Tree<'src> {
         self.view().simple_variant_name(ty, tag)
     }
 
-    /// Converts a [`PortRef`] into a [`Node`] cursor for the schema type `type_name`.
+    /// Returns the raw [`FlatTree`] pointer without releasing ownership.
     #[inline]
-    pub fn port_node<'t>(&'t self, port: PortRef<'t>, type_name: &str) -> Option<Node<'t>> {
-        self.view().port_node(port, type_name)
+    pub fn as_raw(&self) -> *const FlatTree {
+        self.raw.as_ptr().cast_const()
     }
 
-    /// Converts an [`OptPortRef`] into a [`Node`] cursor for the schema type `type_name`.
+    /// Consumes this tree and returns the raw `*mut FlatTree` for FFI ownership transfer.
+    ///
+    /// If this tree owns an input `String` buffer (from `build_owned`, `try_build_owned`,
+    /// or `Dialect::parse_owned`), returns `Err(self)` because releasing the raw `FlatTree`
+    /// alone would not free that buffer.
     #[inline]
-    pub fn opt_port_node<'t>(&'t self, port: OptPortRef<'t>, type_name: &str) -> Option<Node<'t>> {
-        self.view().opt_port_node(port, type_name)
+    pub fn into_raw(self) -> Result<*mut FlatTree, Self> {
+        if self._owned_src.is_some() {
+            return Err(self);
+        }
+        let this = std::mem::ManuallyDrop::new(self);
+        Ok(this.raw.as_ptr())
     }
 
-    /// Returns the constructor tag of a compound sum node at `ptr`.
+    /// Converts a typed [`PortRef`] into a [`Node`] cursor.
+    ///
+    /// # Safety
+    /// `port` must originate from a node belonging to this tree.
     #[inline]
-    pub fn sum_tag(&self, ty: u16, ptr: NonNull<u8>) -> Option<u16> {
-        self.view().sum_tag(ty, ptr)
+    pub unsafe fn port_node<'t, T: PortTarget>(&'t self, port: PortRef<'t, T>) -> Option<Node<'t>> {
+        unsafe { self.view().port_node(port) }
     }
 
-    /// Returns `(record_ptr, record_size)` for a product node at `ptr`.
+    /// Converts a typed [`OptPortRef`] into a [`Node`] cursor.
+    ///
+    /// # Safety
+    /// If present, `port` must originate from a node belonging to this tree.
     #[inline]
-    pub fn product_ptr(&self, ty: u16, ptr: NonNull<u8>) -> Option<(*const u8, usize)> {
-        self.view().product_ptr(ty, ptr)
-    }
-
-    /// Returns `(payload_ptr, payload_size)` for a sum node at `ptr` when its tag equals `tag`.
-    #[inline]
-    pub fn payload_ptr(&self, ty: u16, ptr: NonNull<u8>, tag: u16) -> Option<(*const u8, usize)> {
-        self.view().payload_ptr(ty, ptr, tag)
+    pub unsafe fn opt_port_node<'t, T: PortTarget>(
+        &'t self,
+        port: OptPortRef<'t, T>,
+    ) -> Option<Node<'t>> {
+        unsafe { self.view().opt_port_node(port) }
     }
 
     /// Formats the tree as a canonical S-expression.
@@ -1566,6 +1665,15 @@ impl Tree<'static> {
             _owned_src: Some(owned_src),
             _marker: PhantomData,
         })
+    }
+}
+
+impl std::fmt::Debug for Tree<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Tree")
+            .field("raw", &self.raw)
+            .field("owned_src", &self._owned_src.is_some())
+            .finish()
     }
 }
 
@@ -1661,9 +1769,18 @@ impl<'t> TreeView<'t> {
         self.flat().simple_variant_name(ty, tag)
     }
 
-    /// Converts a [`PortRef`] into a [`Node`] cursor for the schema type `type_name`.
-    pub fn port_node(self, port: PortRef<'t>, type_name: &str) -> Option<Node<'t>> {
-        let ty = self.type_by_name(type_name)?;
+    /// Returns the raw [`FlatTree`] pointer for FFI consumers.
+    #[inline]
+    pub fn as_raw(self) -> *const FlatTree {
+        self.raw.as_ptr().cast_const()
+    }
+
+    /// Converts a typed [`PortRef`] into a [`Node`] cursor.
+    ///
+    /// # Safety
+    /// `port` must originate from a node belonging to this tree.
+    pub unsafe fn port_node<T: PortTarget>(self, port: PortRef<'t, T>) -> Option<Node<'t>> {
+        let ty = self.type_by_name(T::TYPE_NAME)?;
         let kind = FlatTypeKind::from_u8(self.flat().type_info(ty).kind)?;
         if !matches!(kind, FlatTypeKind::Product | FlatTypeKind::Sum) {
             return None;
@@ -1671,13 +1788,15 @@ impl<'t> TreeView<'t> {
         Some(Node::new(self.raw, port.ptr, ty))
     }
 
-    /// Converts an [`OptPortRef`] into a [`Node`] cursor for the schema type `type_name`.
-    pub fn opt_port_node(self, port: OptPortRef<'t>, type_name: &str) -> Option<Node<'t>> {
-        self.port_node(port.get()?, type_name)
+    /// Converts a typed [`OptPortRef`] into a [`Node`] cursor.
+    ///
+    /// # Safety
+    /// If present, `port` must originate from a node belonging to this tree.
+    pub unsafe fn opt_port_node<T: PortTarget>(self, port: OptPortRef<'t, T>) -> Option<Node<'t>> {
+        unsafe { self.port_node(port.get()?) }
     }
 
-    /// Returns the constructor tag of a compound sum node at `ptr`.
-    pub fn sum_tag(self, ty: u16, ptr: NonNull<u8>) -> Option<u16> {
+    fn sum_tag(self, ty: u16, ptr: NonNull<u8>) -> Option<u16> {
         let t = self.flat().type_info(ty);
         if FlatTypeKind::from_u8(t.kind) != Some(FlatTypeKind::Sum) {
             return None;
@@ -1685,8 +1804,7 @@ impl<'t> TreeView<'t> {
         Some(unsafe { ptr.as_ptr().cast::<u16>().read() })
     }
 
-    /// Returns `(record_ptr, record_size)` for a product node at `ptr`.
-    pub fn product_ptr(self, ty: u16, ptr: NonNull<u8>) -> Option<(*const u8, usize)> {
+    fn product_ptr(self, ty: u16, ptr: NonNull<u8>) -> Option<(*const u8, usize)> {
         let t = self.flat().type_info(ty);
         if FlatTypeKind::from_u8(t.kind) != Some(FlatTypeKind::Product) {
             return None;
@@ -1694,8 +1812,7 @@ impl<'t> TreeView<'t> {
         Some((ptr.as_ptr().cast_const(), t.record_size as usize))
     }
 
-    /// Returns `(payload_ptr, payload_size)` for a sum node at `ptr` when its tag equals `tag`.
-    pub fn payload_ptr(self, ty: u16, ptr: NonNull<u8>, tag: u16) -> Option<(*const u8, usize)> {
+    fn payload_ptr(self, ty: u16, ptr: NonNull<u8>, tag: u16) -> Option<(*const u8, usize)> {
         let flat = self.flat();
         let t = flat.type_info(ty);
         if FlatTypeKind::from_u8(t.kind) != Some(FlatTypeKind::Sum) {
@@ -1960,7 +2077,7 @@ impl<'t> SeqView<'t> {
 ///
 /// Treats `src_len == 0` as `""` without dereferencing `src`, validates UTF-8,
 /// allocates one [`Arena`], invokes `parse(&arena, sql)` inside `catch_unwind`,
-/// and boxes the arena into an [`ArenaTreeOwner`].
+/// and boxes the arena into an arena owner envelope.
 ///
 /// # Safety
 /// If `src_len > 0`, `src` must point to `src_len` readable bytes that remain
@@ -2044,31 +2161,30 @@ where
 #[macro_export]
 macro_rules! export_sql_dialect {
     ($entry:ident, $name:expr, $version:expr, $parse:expr) => {
-        static DIALECT: $crate::FlatDialect = $crate::FlatDialect {
-            name_ptr: ($name).as_ptr(),
-            dialect_version_ptr: ($version).as_ptr(),
-            name_len: ($name).len() as u32,
-            dialect_version_len: ($version).len() as u32,
-            schema: &SCHEMA,
-            parse: {
-                unsafe extern "C" fn wrapped(
-                    src: *const u8,
-                    src_len: usize,
-                    err_buf: *mut u8,
-                    err_buf_cap: usize,
-                    err_len: *mut usize,
-                ) -> *mut $crate::FlatTree {
-                    unsafe {
-                        $crate::parse_entry($parse, src, src_len, err_buf, err_buf_cap, err_len)
-                    }
-                }
-                wrapped
-            },
-        };
-
         /// The dialect descriptor entry point.
         #[unsafe(no_mangle)]
         pub extern "C" fn $entry() -> *const $crate::FlatDialect {
+            static DIALECT: $crate::FlatDialect = $crate::FlatDialect {
+                name_ptr: ($name).as_ptr(),
+                dialect_version_ptr: ($version).as_ptr(),
+                name_len: ($name).len() as u32,
+                dialect_version_len: ($version).len() as u32,
+                schema: &SCHEMA,
+                parse: {
+                    unsafe extern "C" fn wrapped(
+                        src: *const u8,
+                        src_len: usize,
+                        err_buf: *mut u8,
+                        err_buf_cap: usize,
+                        err_len: *mut usize,
+                    ) -> *mut $crate::FlatTree {
+                        unsafe {
+                            $crate::parse_entry($parse, src, src_len, err_buf, err_buf_cap, err_len)
+                        }
+                    }
+                    wrapped
+                },
+            };
             &DIALECT
         }
     };
@@ -2336,7 +2452,8 @@ pub mod loader {
                 )
             };
             if raw.is_null() {
-                return Err(String::from_utf8_lossy(&err_buf[..err_len]).into_owned());
+                let n = err_len.min(err_buf.len());
+                return Err(String::from_utf8_lossy(&err_buf[..n]).into_owned());
             }
             let tree =
                 unsafe { Tree::from_raw(raw) }.expect("the library passed the load-time handshake");
@@ -2361,7 +2478,8 @@ pub mod loader {
                 )
             };
             if raw.is_null() {
-                return Err(String::from_utf8_lossy(&err_buf[..err_len]).into_owned());
+                let n = err_len.min(err_buf.len());
+                return Err(String::from_utf8_lossy(&err_buf[..n]).into_owned());
             }
             let mut tree =
                 unsafe { Tree::from_raw(raw) }.expect("the library passed the load-time handshake");
@@ -3356,6 +3474,150 @@ mod tests {
 
             assert_eq!(dialect.parse("err").err().as_deref(), Some("bad sql"));
             assert_eq!(dialect.parse_owned("err".to_string()).err().as_deref(), Some("bad sql"));
+        }
+    }
+
+    #[test]
+    fn hardening_simple_variant_name_validate_schema_and_err_len_clamping() {
+        let tree = Tree::build::<TestRoot<'_>>("SELECT a", build_test_root);
+        assert_eq!(tree.simple_variant_name(999, 0), None);
+        assert_eq!(tree.simple_variant_name(3, 0), None);
+        assert_eq!(tree.simple_variant_name(4, 0), None);
+
+        let bare_with_size_types = [FlatTypeInfo {
+            name: name_in(TEST_STRINGS, b"test_sum"),
+            kind: FlatTypeKind::Sum as u8,
+            enc: FlatEnc::Node as u8,
+            record_size: 0,
+            record_align: 0,
+            ctor_off: 0,
+            ctor_count: 1,
+            field_off: 0,
+            field_count: 0,
+        }];
+        let bare_with_size_ctors = [FlatCtorInfo {
+            name: name_in(TEST_STRINGS, b"Empty"),
+            tag: 0,
+            type_index: 0,
+            payload_size: 8,
+            field_off: 0,
+            field_count: 0,
+        }];
+        let bare_with_size_schema = FlatSchema {
+            type_count: 1,
+            ctor_count: 1,
+            field_count: 0,
+            types: bare_with_size_types.as_ptr(),
+            ctors: bare_with_size_ctors.as_ptr(),
+            fields: std::ptr::null(),
+            ..TEST_SCHEMA
+        };
+        assert!(
+            unsafe { validate_schema(&bare_with_size_schema, 1) }
+                .unwrap_err()
+                .contains("bare constructor has payload_size")
+        );
+
+        let bad_simple_types = [FlatTypeInfo {
+            name: name_in(TEST_STRINGS, b"test_sum"),
+            kind: FlatTypeKind::SimpleSum as u8,
+            enc: FlatEnc::SimpleSum as u8,
+            record_size: 0,
+            record_align: 0,
+            ctor_off: 0,
+            ctor_count: 1,
+            field_off: 0,
+            field_count: 0,
+        }];
+        let bad_simple_ctors = [FlatCtorInfo {
+            name: name_in(TEST_STRINGS, b"Empty"),
+            tag: 0,
+            type_index: 0,
+            payload_size: 4,
+            field_off: 0,
+            field_count: 0,
+        }];
+        let bad_simple_schema = FlatSchema {
+            type_count: 1,
+            ctor_count: 1,
+            field_count: 0,
+            types: bad_simple_types.as_ptr(),
+            ctors: bad_simple_ctors.as_ptr(),
+            fields: std::ptr::null(),
+            ..TEST_SCHEMA
+        };
+        assert!(
+            unsafe { validate_schema(&bad_simple_schema, 1) }
+                .unwrap_err()
+                .contains("simple sum constructor has payload_size")
+        );
+
+        let oob_offset_fields = [FlatFieldInfo {
+            name: name_in(TEST_STRINGS, b"start"),
+            offset: 8,
+            type_index: NONE_U16,
+            enc: FlatEnc::Int as u8,
+        }];
+        let oob_offset_types = [FlatTypeInfo {
+            name: name_in(TEST_STRINGS, b"test_span"),
+            kind: FlatTypeKind::Product as u8,
+            enc: FlatEnc::InlineNode as u8,
+            record_size: 8,
+            record_align: 4,
+            ctor_off: 0,
+            ctor_count: 0,
+            field_off: 0,
+            field_count: 1,
+        }];
+        let oob_offset_schema = FlatSchema {
+            type_count: 1,
+            ctor_count: 0,
+            field_count: 1,
+            types: oob_offset_types.as_ptr(),
+            ctors: std::ptr::null(),
+            fields: oob_offset_fields.as_ptr(),
+            ..TEST_SCHEMA
+        };
+        assert!(
+            unsafe { validate_schema(&oob_offset_schema, 1) }
+                .unwrap_err()
+                .contains("exceeds owner size")
+        );
+
+        #[cfg(feature = "loader")]
+        {
+            unsafe extern "C" fn oversized_err_parse(
+                _src: *const u8,
+                _src_len: usize,
+                err_buf: *mut u8,
+                err_buf_cap: usize,
+                err_len: *mut usize,
+            ) -> *mut FlatTree {
+                let msg = b"truncated";
+                let n = msg.len().min(err_buf_cap);
+                unsafe {
+                    std::ptr::copy_nonoverlapping(msg.as_ptr(), err_buf, n);
+                    *err_len = err_buf_cap + 10_000;
+                }
+                std::ptr::null_mut()
+            }
+            static OVERSIZED_DESC: FlatDialect = FlatDialect {
+                name_ptr: "oversized".as_ptr(),
+                dialect_version_ptr: "0.1.0".as_ptr(),
+                name_len: 9,
+                dialect_version_len: 5,
+                schema: &TEST_SCHEMA,
+                parse: oversized_err_parse,
+            };
+            let dialect = unsafe { super::Dialect::from_descriptor(&OVERSIZED_DESC, 1) }.unwrap();
+            let err1 = dialect.parse("x").expect_err("expected error");
+            assert!(err1.starts_with("truncated"));
+            assert_eq!(err1.len(), 4096);
+            let err2 = dialect
+                .parse_owned("x".to_string())
+                .expect_err("expected error");
+            assert!(err2.starts_with("truncated"));
+            assert_eq!(err2.len(), 4096);
         }
     }
 }

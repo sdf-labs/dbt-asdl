@@ -99,7 +99,7 @@ fn hex64_filter(value: u64) -> String {
 }
 
 fn opt_u16_filter(value: Option<u16>) -> String {
-    value.map_or_else(|| "NONE_U16".to_string(), |v| v.to_string())
+    value.map_or_else(|| "dbt_asdl::NONE_U16".to_string(), |v| v.to_string())
 }
 
 fn schema_bytes_filter(bytes: &str) -> String {

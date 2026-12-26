@@ -8,6 +8,7 @@ pub(crate) struct FlatRustFileContext {
     pub(crate) tag_enums: Vec<FlatTagEnumModel>,
     pub(crate) arena_roots: Vec<FlatArenaRootModel>,
     pub(crate) has_stable: bool,
+    pub(crate) port_targets: Vec<FlatPortTargetModel>,
     pub(crate) stable_records: Vec<FlatStableRecordModel>,
     pub(crate) stable_sums: Vec<FlatStableSumModel>,
     pub(crate) stable_projections: Vec<FlatStableProjModel>,
@@ -33,6 +34,12 @@ pub(crate) struct FlatArenaRootModel {
     pub(crate) rust_name: String,
     pub(crate) upper_name: String,
     pub(crate) shared: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct FlatPortTargetModel {
+    pub(crate) name: String,
+    pub(crate) rust_name: String,
 }
 
 #[derive(Debug, Serialize)]

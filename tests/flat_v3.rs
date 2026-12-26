@@ -121,6 +121,7 @@ mod exported_mini {
     use super::parse_mini;
 
     dbt_asdl::export_sql_dialect!(sql_dialect_mini_inproc, "mini_inproc", "3.0.0", parse_mini);
+    dbt_asdl::export_sql_dialect!(sql_dialect_mini_alias, "mini_alias", "3.0.1", parse_mini);
 }
 
 #[test]
@@ -197,9 +198,8 @@ fn generated_schema_validates_and_roundtrips_via_tree_and_dialect() {
         .expect("@stable when_then projection");
     assert_eq!(wt0.op.get(), Some(BinOp::Add));
 
-    let when_node = tree
-        .port_node(wt0.when, "expr")
-        .expect("port_node resolves PortRef to Node");
+    let when_node =
+        unsafe { tree.port_node(wt0.when) }.expect("port_node resolves typed PortRef to Node");
     assert_eq!(when_node.kind(), Some("BinaryOp"));
     let Some(Value::Node(left_ident)) = when_node.field("left") else {
         panic!("expected Identifier node");
@@ -254,4 +254,27 @@ fn generated_schema_validates_and_roundtrips_via_tree_and_dialect() {
 
     assert_eq!(dialect.parse("   ").err().as_deref(), Some("empty input"));
     assert_eq!(dialect.parse("panic").err().as_deref(), Some("panic in parse"));
+
+    let alias_desc = unsafe { &*exported_mini::sql_dialect_mini_alias() };
+    let alias_dialect = unsafe { Dialect::from_descriptor(alias_desc, gen_flat::ABI_VERSION) }
+        .expect("second dialect in same module validates");
+    assert_eq!(alias_dialect.name(), "mini_alias");
+
+    let raw_borrowed = Tree::try_build::<arena::File<'_>, String>(&sql, parse_mini)
+        .expect("borrowed build succeeds");
+    assert!(!raw_borrowed.as_raw().is_null());
+    assert_eq!(raw_borrowed.view().as_raw(), raw_borrowed.as_raw());
+    let raw_ptr = raw_borrowed
+        .into_raw()
+        .expect("borrowed tree converts to raw");
+    let adopted = unsafe { Tree::from_raw(raw_ptr) }.expect("re-adopting raw tree succeeds");
+    assert_eq!(adopted.to_sexpr(), tree.to_sexpr());
+
+    let owned_again = dialect
+        .parse_owned(String::from("db SELECT 3"))
+        .expect("parse_owned succeeds");
+    let refused = owned_again
+        .into_raw()
+        .expect_err("owned tree must refuse into_raw so owned String is not leaked");
+    assert!(refused.as_root::<arena::File<'_>>().is_some());
 }

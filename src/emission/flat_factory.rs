@@ -4,10 +4,11 @@ use crate::asdl::{BUILTIN_TYPES, Field, Module};
 use crate::emission::flat_model::{
     CppCtorRecordModel, CppEnumModel, CppFieldModel, CppFlatFileContext, CppProjectionModel,
     CppRecordItemModel, CppSumViewModel, CppViewCtorModel, FlatArenaRootModel, FlatFreezeCtorModel,
-    FlatFreezeFieldModel, FlatFreezeInlineProductModel, FlatFreezeItemModel, FlatRecordFieldModel,
-    FlatRustFileContext, FlatSchemaCtorModel, FlatSchemaFieldModel, FlatSchemaTypeModel,
-    FlatSimpleSumModel, FlatStableCtorModel, FlatStableCtorRecordModel, FlatStableProjModel,
-    FlatStableRecordModel, FlatStableSumModel, FlatTagEnumModel, FlatTypeConstModel,
+    FlatFreezeFieldModel, FlatFreezeInlineProductModel, FlatFreezeItemModel, FlatPortTargetModel,
+    FlatRecordFieldModel, FlatRustFileContext, FlatSchemaCtorModel, FlatSchemaFieldModel,
+    FlatSchemaTypeModel, FlatSimpleSumModel, FlatStableCtorModel, FlatStableCtorRecordModel,
+    FlatStableProjModel, FlatStableRecordModel, FlatStableSumModel, FlatTagEnumModel,
+    FlatTypeConstModel,
 };
 use crate::flat::{FlatInfoKind, FlatLayout, FlatTypeInfo};
 use crate::rust::{CodegenError, camel, rust_field, uncamel};
@@ -51,6 +52,7 @@ pub(crate) fn build_flat_rust_context(
 
     let (
         has_stable,
+        port_targets,
         stable_records,
         stable_sums,
         stable_projections,
@@ -69,6 +71,7 @@ pub(crate) fn build_flat_rust_context(
         tag_enums,
         arena_roots,
         has_stable,
+        port_targets,
         stable_records,
         stable_sums,
         stable_projections,
@@ -249,40 +252,52 @@ fn has_port_edge(f: &Field, infos: &HashMap<String, FlatTypeInfo>) -> bool {
     ti.compound()
 }
 
-fn proj_field_ty(f: &Field, infos: &HashMap<String, FlatTypeInfo>) -> String {
+fn proj_field_ty(
+    f: &Field,
+    infos: &HashMap<String, FlatTypeInfo>,
+    port_prefix: &str,
+    port_target_set: &mut HashSet<String>,
+) -> String {
     let t = f.ty.as_str();
     if f.seq {
         return match t {
-            "bool" => "ArenaList<'t, bool>".to_string(),
-            "byte" => "ArenaList<'t, u8>".to_string(),
-            "int" => "ArenaList<'t, i32>".to_string(),
-            "long" => "ArenaList<'t, i64>".to_string(),
-            "identifier" | "string" => "ArenaList<'t, ArenaStr<'t>>".to_string(),
+            "bool" => "dbt_asdl::ArenaList<'t, bool>".to_string(),
+            "byte" => "dbt_asdl::ArenaList<'t, u8>".to_string(),
+            "int" => "dbt_asdl::ArenaList<'t, i32>".to_string(),
+            "long" => "dbt_asdl::ArenaList<'t, i64>".to_string(),
+            "identifier" | "string" => {
+                "dbt_asdl::ArenaList<'t, dbt_asdl::ArenaStr<'t>>".to_string()
+            }
             _ => {
                 let ti = &infos[t];
                 if ti.kind == FlatInfoKind::SimpleSum {
-                    format!("ArenaList<'t, crate::shared::{}>", ti.rust)
+                    format!("dbt_asdl::ArenaList<'t, crate::shared::{}>", ti.rust)
                 } else if ti.plain {
-                    format!("ArenaList<'t, {}>", product_rust_ty(ti, "<'t>"))
+                    format!("dbt_asdl::ArenaList<'t, {}>", product_rust_ty(ti, "<'t>"))
                 } else {
-                    "ArenaList<'t, PortRef<'t>>".to_string()
+                    port_target_set.insert(ti.name.clone());
+                    format!(
+                        "dbt_asdl::ArenaList<'t, dbt_asdl::PortRef<'t, {port_prefix}::{}>>",
+                        ti.rust
+                    )
                 }
             }
         };
     }
     if f.opt {
         return match t {
-            "bool" => "OptBool".to_string(),
-            "byte" => "OptByte".to_string(),
-            "int" => "OptInt".to_string(),
-            "long" => "OptLong".to_string(),
-            "identifier" | "string" => "OptStr<'t>".to_string(),
+            "bool" => "dbt_asdl::OptBool".to_string(),
+            "byte" => "dbt_asdl::OptByte".to_string(),
+            "int" => "dbt_asdl::OptInt".to_string(),
+            "long" => "dbt_asdl::OptLong".to_string(),
+            "identifier" | "string" => "dbt_asdl::OptStr<'t>".to_string(),
             _ => {
                 let ti = &infos[t];
                 if ti.kind == FlatInfoKind::SimpleSum {
-                    format!("OptEnum<crate::shared::{}>", ti.rust)
+                    format!("dbt_asdl::OptEnum<crate::shared::{}>", ti.rust)
                 } else {
-                    "OptPortRef<'t>".to_string()
+                    port_target_set.insert(ti.name.clone());
+                    format!("dbt_asdl::OptPortRef<'t, {port_prefix}::{}>", ti.rust)
                 }
             }
         };
@@ -292,7 +307,7 @@ fn proj_field_ty(f: &Field, infos: &HashMap<String, FlatTypeInfo>) -> String {
         "byte" => "u8".to_string(),
         "int" => "i32".to_string(),
         "long" => "i64".to_string(),
-        "identifier" | "string" => "ArenaStr<'t>".to_string(),
+        "identifier" | "string" => "dbt_asdl::ArenaStr<'t>".to_string(),
         _ => {
             let ti = &infos[t];
             if ti.kind == FlatInfoKind::SimpleSum {
@@ -300,7 +315,8 @@ fn proj_field_ty(f: &Field, infos: &HashMap<String, FlatTypeInfo>) -> String {
             } else if ti.plain {
                 product_rust_ty(ti, "<'t>")
             } else {
-                "PortRef<'t>".to_string()
+                port_target_set.insert(ti.name.clone());
+                format!("dbt_asdl::PortRef<'t, {port_prefix}::{}>", ti.rust)
             }
         }
     }
@@ -323,6 +339,8 @@ fn proj_field_is_copy(f: &Field, infos: &HashMap<String, FlatTypeInfo>) -> bool 
 fn build_proj_fields(
     fields: &[Field],
     infos: &HashMap<String, FlatTypeInfo>,
+    port_prefix: &str,
+    port_target_set: &mut HashSet<String>,
 ) -> (Vec<&'static str>, Vec<FlatRecordFieldModel>) {
     let copyable = fields.iter().all(|f| proj_field_is_copy(f, infos));
     let derives = if copyable {
@@ -336,7 +354,7 @@ fn build_proj_fields(
             let fname = f.name.as_deref().unwrap();
             FlatRecordFieldModel {
                 rust_name: rust_field(fname),
-                ty: proj_field_ty(f, infos),
+                ty: proj_field_ty(f, infos, port_prefix, port_target_set),
             }
         })
         .collect();
@@ -446,6 +464,7 @@ fn build_freeze_fields(
 
 type StableModels = (
     bool,
+    Vec<FlatPortTargetModel>,
     Vec<FlatStableRecordModel>,
     Vec<FlatStableSumModel>,
     Vec<FlatStableProjModel>,
@@ -465,9 +484,19 @@ fn build_stable_and_freeze(
         .filter(|info| info.stable)
         .collect();
     if stable.is_empty() {
-        return (false, Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        return (
+            false,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        );
     }
 
+    let mut port_target_set = HashSet::new();
     let mut stable_records = Vec::new();
     let mut stable_sums = Vec::new();
     let mut stable_projections = Vec::new();
@@ -482,7 +511,8 @@ fn build_stable_and_freeze(
                 let arena_ty_static = product_rust_ty(info, "<'static>");
                 let needs_proj = rec_fields.iter().any(|f| has_port_edge(f, infos));
                 let (proj_ty, proj_ty_static) = if needs_proj {
-                    let (derives, fields) = build_proj_fields(&rec_fields, infos);
+                    let (derives, fields) =
+                        build_proj_fields(&rec_fields, infos, "port", &mut port_target_set);
                     stable_records.push(FlatStableRecordModel::Product {
                         name: info.name.clone(),
                         rust_name: info.rust.clone(),
@@ -533,7 +563,12 @@ fn build_stable_and_freeze(
                     let arena_ty_static = payload_rust_ty(info, c, infos, "<'static>");
                     let needs_proj = rec_fields.iter().any(|f| has_port_edge(f, infos));
                     let (proj_ty, proj_ty_static) = if needs_proj {
-                        let (derives, fields) = build_proj_fields(&rec_fields, infos);
+                        let (derives, fields) = build_proj_fields(
+                            &rec_fields,
+                            infos,
+                            "super::port",
+                            &mut port_target_set,
+                        );
                         proj_ctors.push(FlatStableCtorRecordModel {
                             rust_name: rust_name.clone(),
                             arena_ty_static: arena_ty_static.clone(),
@@ -592,6 +627,18 @@ fn build_stable_and_freeze(
         }
     }
 
+    let port_targets = mod_node
+        .dfns
+        .iter()
+        .filter(|d| port_target_set.contains(&d.name))
+        .map(|d| {
+            let info = &infos[&d.name];
+            FlatPortTargetModel {
+                name: info.name.clone(),
+                rust_name: info.rust.clone(),
+            }
+        })
+        .collect();
     let referenced_inline_products = mod_node
         .dfns
         .iter()
@@ -630,6 +677,7 @@ fn build_stable_and_freeze(
 
     (
         true,
+        port_targets,
         stable_records,
         stable_sums,
         stable_projections,
@@ -793,7 +841,7 @@ fn build_schema_tables(
                         payload_rust_ty(info, c, infos, "<'static>")
                     )
                 } else {
-                    "NONE_U16".to_string()
+                    "dbt_asdl::NONE_U16".to_string()
                 };
             let (field_off, field_count) = ctor_field_range
                 .get(&(info.name.clone(), tag))
