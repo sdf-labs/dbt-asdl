@@ -259,6 +259,35 @@ module Edge {
             generate(&too_many_simple, "m.asdl").unwrap_err(),
             CodegenError("big: simple sum has 256 constructors (maximum is 255)".to_string())
         );
+
+        let shared_field_new = parse_str("module M { change = (int old, int new) }").unwrap();
+        assert_eq!(
+            generate(&shared_field_new, "m.asdl").unwrap_err(),
+            CodegenError("change.new: field name collides with a generated method".to_string())
+        );
+
+        let shared_field_alloc = parse_str("module M { p = (int alloc) }").unwrap();
+        assert_eq!(
+            generate(&shared_field_alloc, "m.asdl").unwrap_err(),
+            CodegenError("p.alloc: field name collides with a generated method".to_string())
+        );
+
+        let shared_field_with_attr =
+            parse_str("module M { p = (int with_span) attributes (int span) }").unwrap();
+        assert_eq!(
+            generate(&shared_field_with_attr, "m.asdl").unwrap_err(),
+            CodegenError("p.with_span: field name collides with a generated method".to_string())
+        );
+
+        let shared_field_set_attr =
+            parse_str("module M { p = (int set_span) attributes (int span) }").unwrap();
+        assert_eq!(
+            generate(&shared_field_set_attr, "m.asdl").unwrap_err(),
+            CodegenError("p.set_span: field name collides with a generated method".to_string())
+        );
+
+        let arena_field_new = parse_str("module M { change = (string old, string new) }").unwrap();
+        assert!(generate(&arena_field_new, "m.asdl").is_ok());
     }
 
     #[test]

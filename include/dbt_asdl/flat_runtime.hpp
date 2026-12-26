@@ -1120,6 +1120,7 @@ public:
     constexpr explicit TreeView(const FlatTree* raw) noexcept : raw_(raw) {}
 
     constexpr const FlatTree* raw() const noexcept { return raw_; }
+    constexpr TreeView view() const noexcept { return TreeView(raw_); }
     uint32_t runtime_abi_version() const noexcept { return raw_->schema->runtime_abi_version; }
 
     uint32_t abi_version() const noexcept { return raw_->schema->abi_version; }

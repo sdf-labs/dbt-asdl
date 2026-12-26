@@ -523,33 +523,39 @@ fn views_api_runs_identically_over_arena_and_owned_trees() {
 fn mini_sql_dialect_cdylib() -> std::path::PathBuf {
     use std::path::PathBuf;
     use std::process::Command;
+    use std::sync::OnceLock;
 
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let child_manifest = manifest_dir.join("tests/mini-sql-dialect/Cargo.toml");
-    let exe = std::env::current_exe().expect("test executable path");
-    let outer_target = exe
-        .parent()
-        .and_then(|p| p.parent())
-        .expect("target/<profile>/deps parent");
-    let child_target = outer_target.join("mini-sql-dialect-target");
+    static CDYLIB: OnceLock<PathBuf> = OnceLock::new();
+    CDYLIB
+        .get_or_init(|| {
+            let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+            let child_manifest = manifest_dir.join("tests/mini-sql-dialect/Cargo.toml");
+            let exe = std::env::current_exe().expect("test executable path");
+            let outer_target = exe
+                .parent()
+                .and_then(|p| p.parent())
+                .expect("target/<profile>/deps parent");
+            let child_target = outer_target.join("mini-sql-dialect-target");
 
-    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
-    let status = Command::new(cargo)
-        .args(["build", "--manifest-path"])
-        .arg(&child_manifest)
-        .arg("--target-dir")
-        .arg(&child_target)
-        .arg("--offline")
-        .status()
-        .expect("failed to invoke cargo build for mini-sql-dialect");
-    assert!(status.success(), "building mini-sql-dialect cdylib failed");
+            let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
+            let status = Command::new(cargo)
+                .args(["build", "--manifest-path"])
+                .arg(&child_manifest)
+                .arg("--target-dir")
+                .arg(&child_target)
+                .arg("--offline")
+                .status()
+                .expect("failed to invoke cargo build for mini-sql-dialect");
+            assert!(status.success(), "building mini-sql-dialect cdylib failed");
 
-    let dylib_name = format!(
-        "{}mini_sql_dialect{}",
-        std::env::consts::DLL_PREFIX,
-        std::env::consts::DLL_SUFFIX
-    );
-    child_target.join("debug").join(dylib_name)
+            let dylib_name = format!(
+                "{}mini_sql_dialect{}",
+                std::env::consts::DLL_PREFIX,
+                std::env::consts::DLL_SUFFIX
+            );
+            child_target.join("debug").join(dylib_name)
+        })
+        .clone()
 }
 
 fn child_node<'t>(node: dbt_asdl::Node<'t>, field: &str) -> dbt_asdl::Node<'t> {

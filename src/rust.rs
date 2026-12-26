@@ -631,6 +631,25 @@ fn validate_view_names(
             }
         }
         if info.kind == InfoKind::Product {
+            if info.shared {
+                let attr_setters: HashSet<String> = info
+                    .attributes
+                    .iter()
+                    .flat_map(|a| {
+                        let aname = field_name(a);
+                        [format!("with_{aname}"), format!("set_{aname}")]
+                    })
+                    .collect();
+                for f in info.fields.iter().chain(&info.attributes) {
+                    let fname = field_name(f);
+                    if fname == "new" || fname == "alloc" || attr_setters.contains(fname) {
+                        return Err(CodegenError(format!(
+                            "{}.{}: field name collides with a generated method",
+                            info.name, fname
+                        )));
+                    }
+                }
+            }
             continue;
         }
         claim(&format!("{}Kind", info.rust))?;

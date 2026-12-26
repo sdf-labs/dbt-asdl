@@ -268,7 +268,7 @@ pub fn run_cpp_consumer(sql: &str) -> i64 {
 
 On the C++ side, `dbt_asdl::Tree::from_raw` validates the runtime ABI version and takes ownership of the `FlatTree*`. Its destructor calls `release` automatically. When the caller retains ownership, `dbt_asdl::TreeView::from_raw(const FlatTree*)` creates a non-owning view without a destructor.
 
-For an exact schema match, `mini_sql::as_file(tree.view())` validates `ABI_VERSION` and `SCHEMA_HASH` and returns a direct `const mini_sql::File*` pointer. Across drifted schemas, use `dbt_asdl::Node` cursors and `@stable` projections such as `mini_sql::as_data_type(node)`.
+For an exact schema match, `mini_sql::as_file(tree)` validates `ABI_VERSION` and `SCHEMA_HASH` and returns a direct `const mini_sql::File*` pointer. Across drifted schemas, use `dbt_asdl::Node` cursors and `@stable` projections such as `mini_sql::as_data_type(node)`.
 
 ```cpp
 #include <dbt_asdl/flat_runtime.hpp>
@@ -281,7 +281,7 @@ extern "C" int64_t inspect_tree(dbt_asdl::FlatTree* raw) {
     }
     dbt_asdl::Tree tree = std::move(*tree_opt);
 
-    const mini_sql::File* file = mini_sql::as_file(tree.view());
+    const mini_sql::File* file = mini_sql::as_file(tree);
     if (!file) {
         return -2;
     }
