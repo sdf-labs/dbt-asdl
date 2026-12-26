@@ -2,9 +2,7 @@
 
 #![allow(missing_docs, dead_code)]
 
-use bumpalo::collections::Vec as BVec;
-use bumpalo::{Bump, vec as bvec};
-use dbt_asdl::{FlatStr, FlatTree, Identifier, NONE_U8, OptBool, OptByte, OptInt, OptLong};
+use dbt_asdl::{Arena, ArenaStr, OptBool, OptByte, OptEnum, OptInt, OptLong, arena_list};
 
 mod shared {
     include!(concat!(env!("OUT_DIR"), "/gen.rs"));
@@ -26,302 +24,187 @@ mod gen_sexpr {
     include!(concat!(env!("OUT_DIR"), "/gen_sexpr.rs"));
 }
 
-pub mod ast {
-    pub use crate::gen_views::*;
-    pub use crate::shared::*;
-}
-
 mod gen_flat {
     include!(concat!(env!("OUT_DIR"), "/gen_flat.rs"));
 }
-pub use gen_flat::*;
+use gen_flat::SCHEMA;
 
-#[cfg(feature = "convert")]
-mod gen_convert {
-    include!(concat!(env!("OUT_DIR"), "/gen_convert.rs"));
+fn span_at(start: i64, end: i64) -> shared::Span {
+    shared::Span::new(
+        shared::CodeLocation::new(
+            OptInt::some(1),
+            OptInt::some(start as i32),
+            OptLong::some(start),
+        ),
+        shared::CodeLocation::new(OptInt::some(1), OptInt::some(end as i32), OptLong::some(end)),
+    )
 }
-#[cfg(feature = "convert")]
-pub use gen_convert::*;
 
-fn arena_span(start: i64, end: i64) -> ast::Span {
-    ast::Span {
-        start: ast::CodeLocation {
-            lineno: Some(1),
-            col_offset: Some(start as i32),
-            index: Some(start),
-        },
-        end: ast::CodeLocation {
-            lineno: Some(1),
-            col_offset: Some(end as i32),
-            index: Some(end),
-        },
+fn build_arena_file<'a>(arena: &'a Arena, first_ident: &'a str) -> arena::FileRef<'a> {
+    let ident_expr = arena::Expr::identifier(
+        arena,
+        span_at(0, 8),
+        arena_list![
+            in arena;
+            ArenaStr::from_str(first_ident),
+            arena.alloc_str("users"),
+            arena.alloc_str("id"),
+        ],
+    );
+    let num_lit = arena::Literal::number(arena, span_at(11, 13), arena.alloc_str("42"));
+    let num_expr = arena::Expr::literal(arena, span_at(11, 13), num_lit);
+    let cond =
+        arena::Expr::binary_op(arena, span_at(0, 13), ident_expr, shared::BinOp::Eq, num_expr);
+
+    let str_lit = arena::Literal::string(arena, span_at(19, 25), arena.alloc_str("ok\n\"1\""));
+    let then_expr = arena::Expr::literal(arena, span_at(19, 25), str_lit);
+
+    let null_lit = arena::Literal::null(arena, span_at(31, 35));
+    let else_expr = arena::Expr::literal(arena, span_at(31, 35), null_lit);
+
+    let wt1 = arena::WhenThen::new(arena, cond, then_expr, OptEnum::some(shared::BinOp::Add));
+    let wt2 = arena::WhenThen::new(arena, ident_expr, num_expr, OptEnum::NONE);
+    let case_expr = arena::Expr::case(
+        arena,
+        span_at(0, 40),
+        Some(ident_expr),
+        arena_list![in arena; &*wt1, &*wt2],
+        Some(else_expr),
+    );
+
+    let int_ty =
+        arena::DataType::int(arena, span_at(44, 50), true, OptBool::some(false), OptByte::some(64));
+    let cast_int = arena::Expr::cast(
+        arena,
+        span_at(0, 51),
+        case_expr,
+        int_ty,
+        arena_list![in arena; arena.alloc_str("narrow"), arena.alloc_str("checked")],
+        arena_list![in arena; 10, 20],
+        arena_list![in arena; shared::BinOp::Add, shared::BinOp::Sub],
+    );
+
+    let bool_ty = arena::DataType::bool(arena, span_at(60, 64), false);
+    let cast_bool = arena::Expr::cast(
+        arena,
+        span_at(55, 65),
+        ident_expr,
+        bool_ty,
+        arena_list![],
+        arena_list![],
+        arena_list![],
+    );
+
+    let extra_span = shared::Span::new(
+        shared::CodeLocation::default(),
+        shared::CodeLocation::new(OptInt::some(2), OptInt::some(10), OptLong::some(80)),
+    );
+
+    arena::File::new(
+        arena,
+        arena_list![in arena; &*cast_int, &*cast_bool],
+        arena_list![in arena; span_at(0, 65), extra_span],
+    )
+}
+
+fn build_owned_file() -> owned::File {
+    let ident_expr = || {
+        owned::Expr::Identifier(Box::new(owned::expr::Identifier {
+            span: span_at(0, 8),
+            parts: vec!["db".into(), "users".into(), "id".into()],
+        }))
+    };
+    let num_expr = || {
+        owned::Expr::Literal(Box::new(owned::expr::Literal {
+            span: span_at(11, 13),
+            value: Box::new(owned::Literal::Number(Box::new(owned::literal::Number {
+                span: span_at(11, 13),
+                text: "42".into(),
+            }))),
+        }))
+    };
+    let cond = owned::Expr::BinaryOp(Box::new(owned::expr::BinaryOp {
+        span: span_at(0, 13),
+        left: Box::new(ident_expr()),
+        op: shared::BinOp::Eq,
+        right: Box::new(num_expr()),
+    }));
+    let then_expr = owned::Expr::Literal(Box::new(owned::expr::Literal {
+        span: span_at(19, 25),
+        value: Box::new(owned::Literal::String(Box::new(owned::literal::String {
+            span: span_at(19, 25),
+            value: "ok\n\"1\"".into(),
+        }))),
+    }));
+    let else_expr = owned::Expr::Literal(Box::new(owned::expr::Literal {
+        span: span_at(31, 35),
+        value: Box::new(owned::Literal::Null(Box::new(owned::literal::Null {
+            span: span_at(31, 35),
+        }))),
+    }));
+    let case_expr = owned::Expr::Case(Box::new(owned::expr::Case {
+        span: span_at(0, 40),
+        operand: Some(Box::new(ident_expr())),
+        cases: vec![
+            owned::WhenThen {
+                when: Box::new(cond),
+                then: Box::new(then_expr),
+                op: Some(shared::BinOp::Add),
+            },
+            owned::WhenThen {
+                when: Box::new(ident_expr()),
+                then: Box::new(num_expr()),
+                op: None,
+            },
+        ],
+        r#else: Some(Box::new(else_expr)),
+    }));
+    let cast_int = owned::Expr::Cast(Box::new(owned::expr::Cast {
+        span: span_at(0, 51),
+        e: Box::new(case_expr),
+        to: Box::new(owned::DataType::Int(Box::new(owned::data_type::Int {
+            span: span_at(44, 50),
+            nullable: true,
+            unsigned: Some(false),
+            width: Some(64),
+        }))),
+        notes: vec!["narrow".into(), "checked".into()],
+        flags: vec![10, 20],
+        ops: vec![shared::BinOp::Add, shared::BinOp::Sub],
+    }));
+    let cast_bool = owned::Expr::Cast(Box::new(owned::expr::Cast {
+        span: span_at(55, 65),
+        e: Box::new(ident_expr()),
+        to: Box::new(owned::DataType::Bool(Box::new(owned::data_type::Bool {
+            span: span_at(60, 64),
+            nullable: false,
+        }))),
+        notes: Vec::new(),
+        flags: Vec::new(),
+        ops: Vec::new(),
+    }));
+    let extra_span = shared::Span::new(
+        shared::CodeLocation::default(),
+        shared::CodeLocation::new(OptInt::some(2), OptInt::some(10), OptLong::some(80)),
+    );
+    owned::File {
+        exprs: vec![cast_int, cast_bool],
+        spans: vec![span_at(0, 65), extra_span],
     }
 }
 
-fn build_via_convert() -> *mut FlatTree {
-    let b = Bump::new();
-    let ident_expr = b.alloc(arena::Expr::Identifier(b.alloc(arena::expr::Identifier {
-        span: arena_span(0, 8),
-        parts: bvec![in &b; Identifier::from("db"), Identifier::from("users"), Identifier::from("id")],
-    })));
-    let num_lit = b.alloc(arena::Literal::Number(b.alloc(arena::literal::Number {
-        span: arena_span(11, 13),
-        text: b.alloc_str("42"),
-    })));
-    let num_expr = b.alloc(arena::Expr::Literal(b.alloc(arena::expr::Literal {
-        span: arena_span(11, 13),
-        value: num_lit,
-    })));
-    let cond = b.alloc(arena::Expr::BinaryOp(b.alloc(arena::expr::BinaryOp {
-        span: arena_span(0, 13),
-        left: ident_expr,
-        op: ast::BinOp::Eq,
-        right: num_expr,
-    })));
-
-    let str_lit = b.alloc(arena::Literal::String(b.alloc(arena::literal::String {
-        span: arena_span(19, 25),
-        value: b.alloc_str("ok\n\"1\""),
-    })));
-    let then_expr = b.alloc(arena::Expr::Literal(b.alloc(arena::expr::Literal {
-        span: arena_span(19, 25),
-        value: str_lit,
-    })));
-
-    let null_lit = b.alloc(arena::Literal::Null(b.alloc(arena::literal::Null {
-        span: arena_span(31, 35),
-    })));
-    let else_expr = b.alloc(arena::Expr::Literal(b.alloc(arena::expr::Literal {
-        span: arena_span(31, 35),
-        value: null_lit,
-    })));
-
-    let wt1 = b.alloc(arena::WhenThen {
-        when: cond,
-        then: then_expr,
-        op: Some(ast::BinOp::Add),
-    });
-    let wt2 = b.alloc(arena::WhenThen {
-        when: ident_expr,
-        then: num_expr,
-        op: None,
-    });
-
-    let case_expr = b.alloc(arena::Expr::Case(b.alloc(arena::expr::Case {
-        span: arena_span(0, 40),
-        operand: Some(ident_expr),
-        cases: bvec![in &b; &*wt1, &*wt2],
-        r#else: Some(else_expr),
-    })));
-
-    let int_ty = b.alloc(arena::DataType::Int(b.alloc(arena::data_type::Int {
-        span: arena_span(44, 50),
-        nullable: true,
-        unsigned: Some(false),
-        width: Some(64),
-    })));
-    let cast_int = b.alloc(arena::Expr::Cast(b.alloc(arena::expr::Cast {
-        span: arena_span(0, 51),
-        e: case_expr,
-        to: int_ty,
-        notes: bvec![in &b; &*b.alloc_str("narrow"), &*b.alloc_str("checked")],
-        flags: bvec![in &b; 10, 20],
-        ops: bvec![in &b; ast::BinOp::Add, ast::BinOp::Sub],
-    })));
-
-    let bool_ty = b.alloc(arena::DataType::Bool(b.alloc(arena::data_type::Bool {
-        span: arena_span(60, 64),
-        nullable: false,
-    })));
-    let cast_bool = b.alloc(arena::Expr::Cast(b.alloc(arena::expr::Cast {
-        span: arena_span(55, 65),
-        e: ident_expr,
-        to: bool_ty,
-        notes: BVec::new_in(&b),
-        flags: BVec::new_in(&b),
-        ops: BVec::new_in(&b),
-    })));
-
-    let extra_span = ast::Span {
-        start: ast::CodeLocation {
-            lineno: None,
-            col_offset: None,
-            index: None,
-        },
-        end: ast::CodeLocation {
-            lineno: Some(2),
-            col_offset: Some(10),
-            index: Some(80),
-        },
-    };
-
-    let file = b.alloc(arena::File {
-        exprs: bvec![in &b; &*cast_int, &*cast_bool],
-        spans: bvec![in &b; arena_span(0, 65), extra_span],
-    });
-    let mut fb = TreeBuilder::new();
-    lower_file(&mut fb, ast::FileRef::Arena(file));
-    fb.finish()
-}
-
-fn flat_span(b: &mut TreeBuilder, start: i64, end: i64) -> SpanRef {
-    let s = b.push_code_location(CodeLocation {
-        lineno: OptInt::from(Some(1)),
-        col_offset: OptInt::from(Some(start as i32)),
-        index: OptLong::from(Some(start)),
-    });
-    let e = b.push_code_location(CodeLocation {
-        lineno: OptInt::from(Some(1)),
-        col_offset: OptInt::from(Some(end as i32)),
-        index: OptLong::from(Some(end)),
-    });
-    b.push_span(Span { start: s, end: e })
-}
-
-fn build_via_builder() -> *mut FlatTree {
-    let mut b = TreeBuilder::new();
-
-    let span_ident = flat_span(&mut b, 0, 8);
-    let p_db = b.push_str("db");
-    let p_users = b.push_str("users");
-    let p_id = b.push_str("id");
-    let parts = b.push_identifier_seq(&[p_db, p_users, p_id]);
-    let ident_expr = b.push_expr_identifier(expr::Identifier {
-        span: span_ident,
-        parts,
-    });
-
-    let span_num_lit = flat_span(&mut b, 11, 13);
-    let text_42 = b.push_str("42");
-    let num_lit = b.push_literal_number(literal::Number {
-        span: span_num_lit,
-        text: text_42,
-    });
-    let span_num_expr = flat_span(&mut b, 11, 13);
-    let num_expr = b.push_expr_literal(expr::Literal {
-        span: span_num_expr,
-        value: num_lit,
-    });
-
-    let span_cond = flat_span(&mut b, 0, 13);
-    let cond = b.push_expr_binary_op(expr::BinaryOp {
-        span: span_cond,
-        left: ident_expr,
-        op: ast::BinOp::Eq as u8,
-        right: num_expr,
-    });
-
-    let span_str_lit = flat_span(&mut b, 19, 25);
-    let val_ok = b.push_str("ok\n\"1\"");
-    let str_lit = b.push_literal_string(literal::String {
-        span: span_str_lit,
-        value: val_ok,
-    });
-    let span_then = flat_span(&mut b, 19, 25);
-    let then_expr = b.push_expr_literal(expr::Literal {
-        span: span_then,
-        value: str_lit,
-    });
-
-    let span_null_lit = flat_span(&mut b, 31, 35);
-    let null_lit = b.push_literal_null(literal::Null {
-        span: span_null_lit,
-    });
-    let span_else = flat_span(&mut b, 31, 35);
-    let else_expr = b.push_expr_literal(expr::Literal {
-        span: span_else,
-        value: null_lit,
-    });
-
-    let wt1 = b.push_when_then(WhenThen {
-        when: cond,
-        then: then_expr,
-        op: ast::BinOp::Add as u8,
-    });
-    let wt2 = b.push_when_then(WhenThen {
-        when: ident_expr,
-        then: num_expr,
-        op: NONE_U8,
-    });
-    let cases = b.push_when_then_seq(&[wt1, wt2]);
-
-    let span_case = flat_span(&mut b, 0, 40);
-    let case_expr = b.push_expr_case(expr::Case {
-        span: span_case,
-        operand: ident_expr,
-        cases,
-        r#else: else_expr,
-    });
-
-    let span_int_ty = flat_span(&mut b, 44, 50);
-    let int_ty = b.push_data_type_int(data_type::Int {
-        span: span_int_ty,
-        nullable: 1,
-        unsigned: OptBool::from(Some(false)),
-        width: OptByte::from(Some(64)),
-    });
-    let n_narrow = b.push_str("narrow");
-    let n_checked = b.push_str("checked");
-    let notes_int = b.push_string_seq(&[n_narrow, n_checked]);
-    let flags_int = b.push_int_seq(&[10, 20]);
-    let ops_int = b.push_bin_op_seq(&[ast::BinOp::Add as u8, ast::BinOp::Sub as u8]);
-    let span_cast_int = flat_span(&mut b, 0, 51);
-    let cast_int = b.push_expr_cast(expr::Cast {
-        span: span_cast_int,
-        e: case_expr,
-        to: int_ty,
-        notes: notes_int,
-        flags: flags_int,
-        ops: ops_int,
-    });
-
-    let span_bool_ty = flat_span(&mut b, 60, 64);
-    let bool_ty = b.push_data_type_bool(data_type::Bool {
-        span: span_bool_ty,
-        nullable: 0,
-    });
-    let notes_bool = b.push_string_seq(&[]);
-    let flags_bool = b.push_int_seq(&[]);
-    let ops_bool = b.push_bin_op_seq(&[]);
-    let span_cast_bool = flat_span(&mut b, 55, 65);
-    let cast_bool = b.push_expr_cast(expr::Cast {
-        span: span_cast_bool,
-        e: ident_expr,
-        to: bool_ty,
-        notes: notes_bool,
-        flags: flags_bool,
-        ops: ops_bool,
-    });
-
-    let exprs = b.push_expr_seq(&[cast_int, cast_bool]);
-
-    let file_span_0 = flat_span(&mut b, 0, 65);
-    let extra_start = b.push_code_location(CodeLocation {
-        lineno: OptInt::NONE,
-        col_offset: OptInt::NONE,
-        index: OptLong::NONE,
-    });
-    let extra_end = b.push_code_location(CodeLocation {
-        lineno: OptInt::from(Some(2)),
-        col_offset: OptInt::from(Some(10)),
-        index: OptLong::from(Some(80)),
-    });
-    let file_span_1 = b.push_span(Span {
-        start: extra_start,
-        end: extra_end,
-    });
-    let spans = b.push_span_seq(&[file_span_0, file_span_1]);
-
-    b.push_file(File { exprs, spans });
-    b.finish()
-}
-
-fn parse(src: &str) -> Result<*mut FlatTree, String> {
-    match src.trim() {
-        "" => Err("empty input".to_string()),
-        "convert" => Ok(build_via_convert()),
-        "builder" => Ok(build_via_builder()),
+fn parse<'a>(arena: &'a Arena, sql: &'a str) -> Result<arena::FileRef<'a>, String> {
+    let trimmed = sql.trim();
+    if trimmed.is_empty() {
+        return Err("empty input".to_string());
+    }
+    match trimmed {
         "panic" => panic!("deliberate panic inside dialect cdylib"),
+        "owned" => Ok(build_owned_file().to_arena(arena)),
+        _ if trimmed.starts_with("db ") || trimmed.starts_with("catalog ") => {
+            let first_tok = sql.split_whitespace().next().unwrap_or("");
+            Ok(build_arena_file(arena, first_tok))
+        }
         other => Err(format!("unsupported query mode: {other}")),
     }
 }
@@ -329,98 +212,118 @@ fn parse(src: &str) -> Result<*mut FlatTree, String> {
 dbt_asdl::export_sql_dialect!(sql_dialect_mini, "mini", "0.1.0", parse);
 
 mod legacy_dialect {
-    use dbt_asdl::{FlatTree, OptBool, OptByte, OptInt, OptLong};
+    use dbt_asdl::{
+        Arena, ArenaStr, OptBool, OptByte, OptEnum, OptInt, OptLong, OptStr, arena_list,
+    };
+
+    mod shared {
+        include!(concat!(env!("OUT_DIR"), "/legacy/gen.rs"));
+    }
+
+    pub mod arena {
+        include!(concat!(env!("OUT_DIR"), "/legacy/gen_arena.rs"));
+    }
+
+    pub mod owned {
+        include!(concat!(env!("OUT_DIR"), "/legacy/gen_owned.rs"));
+    }
+
+    mod gen_views {
+        include!(concat!(env!("OUT_DIR"), "/legacy/gen_views.rs"));
+    }
+
+    mod gen_sexpr {
+        include!(concat!(env!("OUT_DIR"), "/legacy/gen_sexpr.rs"));
+    }
 
     mod gen_flat {
         include!(concat!(env!("OUT_DIR"), "/legacy/gen_flat.rs"));
     }
-    use gen_flat::*;
+    use gen_flat::SCHEMA;
 
-    fn flat_span(b: &mut TreeBuilder, start: i64, end: i64) -> SpanRef {
-        let s = b.push_code_location(CodeLocation {
-            lineno: OptInt::from(Some(1)),
-            col_offset: OptInt::from(Some(start as i32)),
-            index: OptLong::from(Some(start)),
-        });
-        let e = b.push_code_location(CodeLocation {
-            lineno: OptInt::from(Some(1)),
-            col_offset: OptInt::from(Some(end as i32)),
-            index: OptLong::from(Some(end)),
-        });
-        b.push_span(Span { start: s, end: e })
+    fn span_at(start: i64, end: i64) -> shared::Span {
+        shared::Span::new(
+            shared::CodeLocation::new(
+                OptInt::some(1),
+                OptInt::some(start as i32),
+                OptLong::some(start),
+            ),
+            shared::CodeLocation::new(
+                OptInt::some(1),
+                OptInt::some(end as i32),
+                OptLong::some(end),
+            ),
+        )
     }
 
-    pub fn parse(src: &str) -> Result<*mut FlatTree, String> {
-        if src.trim().is_empty() {
+    pub fn parse<'a>(arena: &'a Arena, sql: &'a str) -> Result<arena::FileRef<'a>, String> {
+        if sql.trim().is_empty() {
             return Err("empty input".to_string());
         }
-        let mut b = TreeBuilder::new();
-        let sp = flat_span(&mut b, 0, 20);
+        let sp = span_at(0, 20);
 
-        let p_col = b.push_str("col");
-        let parts = b.push_identifier_seq(&[p_col]);
-        let ident = b.push_expr_identifier(expr::Identifier { span: sp, parts });
-        let paren = b.push_expr_paren(expr::Paren {
-            span: sp,
-            inner: ident,
-        });
+        let col_part = match sql.find("col") {
+            Some(idx) => ArenaStr::from_str(&sql[idx..idx + 3]),
+            None => arena.alloc_str("col"),
+        };
+        let ident = arena::Expr::identifier(arena, sp, arena_list![in arena; col_part]);
+        let paren = arena::Expr::paren(arena, sp, ident);
 
-        let bool_lit = b.push_literal_boolean(literal::Boolean { span: sp, val: 1 });
-        let bool_expr = b.push_expr_literal(expr::Literal {
-            span: sp,
-            value: bool_lit,
-        });
+        let bool_lit = arena::Literal::boolean(arena, sp, true);
+        let bool_expr = arena::Expr::literal(arena, sp, bool_lit);
 
-        let wt = b.push_when_then(WhenThen {
-            when: paren,
-            then: bool_expr,
-            op: super::ast::BinOp::Eq as u8,
-        });
-        let cases = b.push_when_then_seq(&[wt]);
-        let case_expr = b.push_expr_case(expr::Case {
-            span: sp,
-            operand: ExprRef::NONE,
-            cases,
-            r#else: ExprRef::NONE,
-        });
+        let wt = arena::WhenThen::new(arena, paren, bool_expr, OptEnum::some(shared::BinOp::Eq));
+        let case_expr = arena::Expr::case(arena, sp, None, arena_list![in arena; &*wt], None);
 
-        let int_ty = b.push_data_type_int(data_type::Int {
-            span: sp,
-            nullable: 1,
-            unsigned: OptBool::from(Some(true)),
-            width: OptByte::from(Some(32)),
-        });
-        let hint = b.push_str("v1-hint");
-        let cast_expr = b.push_expr_cast(expr::Cast {
-            span: sp,
-            e: case_expr,
-            to: int_ty,
-            legacy_hint: hint,
-        });
+        let int_ty = arena::DataType::int(arena, sp, true, OptBool::some(true), OptByte::some(32));
+        let cast_expr = arena::Expr::cast(
+            arena,
+            sp,
+            case_expr,
+            int_ty,
+            OptStr::some(arena.alloc_str("v1-hint")),
+        );
 
-        let exprs = b.push_expr_seq(&[cast_expr]);
-        let spans = b.push_span_seq(&[sp]);
-        b.push_file(File { exprs, spans });
-        Ok(b.finish())
+        Ok(arena::File::new(
+            arena,
+            arena_list![in arena; &*cast_expr],
+            arena_list![in arena; sp],
+        ))
     }
 
     dbt_asdl::export_sql_dialect!(sql_dialect_legacy, "legacy", "0.1.0", parse);
 }
 
 mod v2_dialect {
-    use dbt_asdl::FlatTree;
+    use dbt_asdl::{Arena, arena_list};
+
+    mod shared {
+        include!(concat!(env!("OUT_DIR"), "/v2/gen.rs"));
+    }
+
+    pub mod arena {
+        include!(concat!(env!("OUT_DIR"), "/v2/gen_arena.rs"));
+    }
+
+    pub mod owned {
+        include!(concat!(env!("OUT_DIR"), "/v2/gen_owned.rs"));
+    }
+
+    mod gen_views {
+        include!(concat!(env!("OUT_DIR"), "/v2/gen_views.rs"));
+    }
+
+    mod gen_sexpr {
+        include!(concat!(env!("OUT_DIR"), "/v2/gen_sexpr.rs"));
+    }
 
     mod gen_flat {
         include!(concat!(env!("OUT_DIR"), "/v2/gen_flat.rs"));
     }
-    use gen_flat::*;
+    use gen_flat::SCHEMA;
 
-    pub fn parse(_src: &str) -> Result<*mut FlatTree, String> {
-        let mut b = TreeBuilder::new();
-        let exprs = b.push_expr_seq(&[]);
-        let spans = b.push_span_seq(&[]);
-        b.push_file(File { exprs, spans });
-        Ok(b.finish())
+    pub fn parse<'a>(arena: &'a Arena, _sql: &'a str) -> Result<arena::FileRef<'a>, String> {
+        Ok(arena::File::new(arena, arena_list![], arena_list![]))
     }
 
     dbt_asdl::export_sql_dialect!(sql_dialect_v2, "v2", "0.2.0", parse);

@@ -41,8 +41,8 @@ impl {{ sum.rust_name }}Tag {
 {% for root in arena_roots %}
 
 {% if root.shared %}
-unsafe impl dbt_asdl::ArenaRoot for crate::shared::{{ root.rust_name }} {
-    type Ref<'a> = &'a crate::shared::{{ root.rust_name }};
+unsafe impl dbt_asdl::ArenaRoot for super::shared::{{ root.rust_name }} {
+    type Ref<'a> = &'a super::shared::{{ root.rust_name }};
     const TYPE_INDEX: u16 = ty::{{ root.upper_name }};
     const SCHEMA: &'static dbt_asdl::FlatSchema = &SCHEMA;
 
@@ -53,12 +53,12 @@ unsafe impl dbt_asdl::ArenaRoot for crate::shared::{{ root.rust_name }} {
 
     #[inline]
     unsafe fn ptr_to_ref<'t>(ptr: *const u8) -> Self::Ref<'t> {
-        unsafe { &*ptr.cast::<crate::shared::{{ root.rust_name }}>() }
+        unsafe { &*ptr.cast::<super::shared::{{ root.rust_name }}>() }
     }
 }
 {% else %}
-unsafe impl dbt_asdl::ArenaRoot for crate::arena::{{ root.rust_name }}<'_> {
-    type Ref<'a> = crate::arena::{{ root.rust_name }}Ref<'a>;
+unsafe impl dbt_asdl::ArenaRoot for super::arena::{{ root.rust_name }}<'_> {
+    type Ref<'a> = super::arena::{{ root.rust_name }}Ref<'a>;
     const TYPE_INDEX: u16 = ty::{{ root.upper_name }};
     const SCHEMA: &'static dbt_asdl::FlatSchema = &SCHEMA;
 
@@ -69,7 +69,7 @@ unsafe impl dbt_asdl::ArenaRoot for crate::arena::{{ root.rust_name }}<'_> {
 
     #[inline]
     unsafe fn ptr_to_ref<'t>(ptr: *const u8) -> Self::Ref<'t> {
-        unsafe { &*ptr.cast::<crate::arena::{{ root.rust_name }}<'t>>() }
+        unsafe { &*ptr.cast::<super::arena::{{ root.rust_name }}<'t>>() }
     }
 }
 {% endif %}

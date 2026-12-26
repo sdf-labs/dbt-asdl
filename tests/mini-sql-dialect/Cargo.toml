@@ -9,13 +9,7 @@ publish = false
 [lib]
 crate-type = ["cdylib"]
 
-[features]
-default = ["builder", "convert"]
-builder = []
-convert = ["builder"]
-
 [dependencies]
-bumpalo = { version = "3.20.3", features = ["collections"] }
 dbt-asdl = { path = "../..", default-features = false }
 
 [build-dependencies]

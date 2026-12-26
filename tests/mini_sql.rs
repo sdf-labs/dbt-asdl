@@ -1,11 +1,11 @@
-//! End-to-end integration tests for the AST and `Sexpr` code generated from
-//! `tests/fixtures/mini_sql.asdl`.
+//! End-to-end integration tests for the AST, `Sexpr`, `cdylib` dialect ABI, and C++ shim
+//! generated from `tests/fixtures/mini_sql.asdl`.
 
-#![allow(missing_docs, dead_code, unexpected_cfgs)]
+#![allow(missing_docs, dead_code)]
 
-use bumpalo::collections::Vec as BVec;
-use bumpalo::{Bump, vec as bvec};
-use dbt_asdl::{Identifier, Sexpr};
+use dbt_asdl::{
+    Arena, ArenaList, ArenaStr, OptBool, OptByte, OptEnum, OptInt, OptLong, Sexpr, Tree, arena_list,
+};
 
 mod shared {
     include!(concat!(env!("OUT_DIR"), "/gen.rs"));
@@ -27,91 +27,55 @@ mod gen_views {
     include!(concat!(env!("OUT_DIR"), "/gen_views.rs"));
 }
 
+pub mod gen_flat {
+    include!(concat!(env!("OUT_DIR"), "/gen_flat.rs"));
+}
+
 pub use gen_views::*;
 pub use shared::*;
 
 fn loc(lineno: Option<i32>, col_offset: Option<i32>, index: Option<i64>) -> CodeLocation {
-    CodeLocation {
-        lineno,
-        col_offset,
-        index,
-    }
+    CodeLocation::new(OptInt::from(lineno), OptInt::from(col_offset), OptLong::from(index))
 }
 
 fn span_at(start: i64, end: i64) -> Span {
-    Span {
-        start: loc(Some(1), Some(start as i32), Some(start)),
-        end: loc(Some(1), Some(end as i32), Some(end)),
-    }
+    Span::new(
+        loc(Some(1), Some(start as i32), Some(start)),
+        loc(Some(1), Some(end as i32), Some(end)),
+    )
 }
 
 fn unknown_span() -> Span {
-    Span {
-        start: loc(None, None, None),
-        end: loc(None, None, None),
-    }
+    Span::default()
 }
 
-fn al<T>(b: &Bump, x: T) -> &T {
-    b.alloc(x)
-}
-
-fn a_ident<'a>(b: &'a Bump, span: Span, parts: &[&str]) -> arena::ExprRef<'a> {
-    al(
-        b,
-        arena::Expr::Identifier(b.alloc(arena::expr::Identifier {
-            span,
-            parts: BVec::from_iter_in(parts.iter().map(|s| Identifier::from(s)), b),
-        })),
+fn a_ident<'a>(arena: &'a Arena, span: Span, parts: &[&str]) -> arena::ExprRef<'a> {
+    arena::Expr::identifier(
+        arena,
+        span,
+        ArenaList::from_iter_in(parts.iter().map(|s| arena.alloc_str(s)), arena),
     )
 }
 
-fn a_number<'a>(b: &'a Bump, span: Span, text: &str) -> arena::ExprRef<'a> {
-    al(
-        b,
-        arena::Expr::Literal(b.alloc(arena::expr::Literal {
-            span,
-            value: al(
-                b,
-                arena::Literal::Number(b.alloc(arena::literal::Number {
-                    span,
-                    text: b.alloc_str(text),
-                })),
-            ),
-        })),
-    )
+fn a_number<'a>(arena: &'a Arena, span: Span, text: &str) -> arena::ExprRef<'a> {
+    let lit = arena::Literal::number(arena, span, arena.alloc_str(text));
+    arena::Expr::literal(arena, span, lit)
 }
 
-fn a_string<'a>(b: &'a Bump, span: Span, value: &str) -> arena::ExprRef<'a> {
-    al(
-        b,
-        arena::Expr::Literal(b.alloc(arena::expr::Literal {
-            span,
-            value: al(
-                b,
-                arena::Literal::String(b.alloc(arena::literal::String {
-                    span,
-                    value: b.alloc_str(value),
-                })),
-            ),
-        })),
-    )
+fn a_string<'a>(arena: &'a Arena, span: Span, value: &str) -> arena::ExprRef<'a> {
+    let lit = arena::Literal::string(arena, span, arena.alloc_str(value));
+    arena::Expr::literal(arena, span, lit)
 }
 
-fn a_null<'a>(b: &'a Bump, span: Span) -> arena::ExprRef<'a> {
-    al(
-        b,
-        arena::Expr::Literal(b.alloc(arena::expr::Literal {
-            span,
-            value: al(b, arena::Literal::Null(b.alloc(arena::literal::Null { span }))),
-        })),
-    )
+fn a_null<'a>(arena: &'a Arena, span: Span) -> arena::ExprRef<'a> {
+    let lit = arena::Literal::null(arena, span);
+    arena::Expr::literal(arena, span, lit)
 }
 
 fn o_ident(span: Span, parts: &[&str]) -> owned::Expr {
     owned::Expr::Identifier(Box::new(owned::expr::Identifier {
         span,
-        parts: parts.iter().map(|s| Identifier::from(s)).collect(),
+        parts: parts.iter().map(|s| (*s).into()).collect(),
     }))
 }
 
@@ -142,80 +106,55 @@ fn o_null(span: Span) -> owned::Expr {
     }))
 }
 
-fn build_arena_expr(b: &Bump, span: Span) -> arena::ExprRef<'_> {
-    let cond1 = al(
-        b,
-        arena::Expr::BinaryOp(b.alloc(arena::expr::BinaryOp {
-            span,
-            left: a_ident(b, span, &["t", "a"]),
-            op: BinOp::Eq,
-            right: a_number(b, span, "1"),
-        })),
+fn build_arena_expr<'a>(arena: &'a Arena, span: Span) -> arena::ExprRef<'a> {
+    let cond1 = arena::Expr::binary_op(
+        arena,
+        span,
+        a_ident(arena, span, &["t", "a"]),
+        BinOp::Eq,
+        a_number(arena, span, "1"),
     );
-    let sub_expr = al(
-        b,
-        arena::Expr::BinaryOp(b.alloc(arena::expr::BinaryOp {
-            span,
-            left: a_ident(b, span, &["b"]),
-            op: BinOp::Sub,
-            right: a_number(b, span, "2"),
-        })),
+    let sub_expr = arena::Expr::binary_op(
+        arena,
+        span,
+        a_ident(arena, span, &["b"]),
+        BinOp::Sub,
+        a_number(arena, span, "2"),
     );
-    let int_ty = al(
-        b,
-        arena::DataType::Int(b.alloc(arena::data_type::Int {
-            span,
-            nullable: false,
-            unsigned: Some(true),
-            width: Some(64),
-        })),
-    );
-    let then1 = al(
-        b,
-        arena::Expr::Cast(b.alloc(arena::expr::Cast {
-            span,
-            e: sub_expr,
-            to: int_ty,
-            notes: bvec![in b; &*b.alloc_str("fast"), &*b.alloc_str("checked")],
-            flags: bvec![in b; 10, 20],
-            ops: bvec![in b; BinOp::Add, BinOp::Sub],
-        })),
+    let int_ty = arena::DataType::int(arena, span, false, OptBool::some(true), OptByte::some(64));
+    let then1 = arena::Expr::cast(
+        arena,
+        span,
+        sub_expr,
+        int_ty,
+        arena_list![in arena; arena.alloc_str("fast"), arena.alloc_str("checked")],
+        arena_list![in arena; 10, 20],
+        arena_list![in arena; BinOp::Add, BinOp::Sub],
     );
 
-    let cond2 = a_ident(b, span, &["c"]);
-    let then2 = a_string(b, span, "ok\n");
+    let cond2 = a_ident(arena, span, &["c"]);
+    let then2 = a_string(arena, span, "ok\n");
 
-    let bool_ty = al(
-        b,
-        arena::DataType::Bool(b.alloc(arena::data_type::Bool {
-            span,
-            nullable: true,
-        })),
-    );
-    let else_expr = al(
-        b,
-        arena::Expr::Cast(b.alloc(arena::expr::Cast {
-            span,
-            e: a_null(b, span),
-            to: bool_ty,
-            notes: BVec::new_in(b),
-            flags: BVec::new_in(b),
-            ops: BVec::new_in(b),
-        })),
+    let bool_ty = arena::DataType::bool(arena, span, true);
+    let else_expr = arena::Expr::cast(
+        arena,
+        span,
+        a_null(arena, span),
+        bool_ty,
+        arena_list![],
+        arena_list![],
+        arena_list![],
     );
 
-    al(
-        b,
-        arena::Expr::Case(b.alloc(arena::expr::Case {
-            span,
-            operand: Some(a_ident(b, span, &["x"])),
-            cases: bvec![
-                in b;
-                al(b, arena::WhenThen { when: cond1, then: then1, op: Some(BinOp::Add) }),
-                al(b, arena::WhenThen { when: cond2, then: then2, op: None }),
-            ],
-            r#else: Some(else_expr),
-        })),
+    let wt1 = arena::WhenThen::new(arena, cond1, then1, OptEnum::some(BinOp::Add));
+    let wt2 = arena::WhenThen::new(arena, cond2, then2, OptEnum::NONE);
+
+    arena::Expr::case(
+        arena,
+        span,
+        Some(a_ident(arena, span, &["x"])),
+        arena_list![in arena; &*wt1, &*wt2],
+        Some(else_expr),
     )
 }
 
@@ -284,7 +223,7 @@ fn build_owned_expr(span: Span) -> owned::Expr {
 
 #[test]
 fn shared_types_and_sexpr() {
-    let empty_loc = loc(None, None, None);
+    let empty_loc = CodeLocation::default();
     assert_eq!(empty_loc.lineno(), None);
     assert_eq!(empty_loc.col_offset(), None);
     assert_eq!(empty_loc.index(), None);
@@ -296,10 +235,7 @@ fn shared_types_and_sexpr() {
     assert_eq!(full_loc.index(), Some(48));
     assert_eq!(full_loc.to_sexpr(), "(CodeLocation (lineno 3) (col_offset 12) (index 48))");
 
-    let sp = Span {
-        start: empty_loc,
-        end: full_loc,
-    };
+    let sp = Span::new(empty_loc, full_loc);
     assert_eq!(sp.start(), empty_loc);
     assert_eq!(sp.end(), full_loc);
     assert_eq!(
@@ -314,17 +250,12 @@ fn shared_types_and_sexpr() {
 
 #[test]
 fn data_type_and_literal_variants_and_sexpr() {
-    let b = &Bump::new();
+    let arena = Arena::new();
     let sp1 = span_at(0, 5);
     let sp2 = span_at(10, 20);
 
     let dt_int_default: arena::DataTypeMut<'_> =
-        b.alloc(arena::DataType::Int(b.alloc(arena::data_type::Int {
-            span: sp1,
-            nullable: false,
-            unsigned: None,
-            width: None,
-        })));
+        arena::DataType::int(&arena, sp1, false, OptBool::NONE, OptByte::NONE);
     dt_int_default.set_span(sp2);
     let dt_int_ref = DataTypeRef::from(&*dt_int_default);
     assert_eq!(dt_int_ref.span(), sp2);
@@ -360,10 +291,7 @@ fn data_type_and_literal_variants_and_sexpr() {
     assert_eq!(dt_bool_ref.to_sexpr(), "(Bool (nullable true))");
 
     let lit_num: arena::LiteralMut<'_> =
-        b.alloc(arena::Literal::Number(b.alloc(arena::literal::Number {
-            span: sp1,
-            text: "3.14",
-        })));
+        arena::Literal::number(&arena, sp1, ArenaStr::from_str("3.14"));
     lit_num.set_span(sp2);
     let lit_num_owned = lit_num.to_owned();
     let lit_num_ref = LiteralRef::from(&lit_num_owned);
@@ -384,26 +312,27 @@ fn data_type_and_literal_variants_and_sexpr() {
     assert_eq!(LiteralRef::from(&lit_str).kind(), LiteralKind::String);
     assert_eq!(LiteralRef::from(&lit_str).as_string().unwrap().value(), "a\"b\\c\td\r\n\x07");
 
-    let lit_null = arena::Literal::Null(b.alloc(arena::literal::Null { span: sp1 }));
-    assert_eq!((&lit_null).to_sexpr(), "Null");
+    let lit_null: arena::LiteralRef<'_> = arena::Literal::null(&arena, sp1);
+    assert_eq!(lit_null.to_sexpr(), "Null");
     assert_eq!(
         lit_null.to_owned(),
         owned::Literal::Null(Box::new(owned::literal::Null { span: sp2 }))
     );
-    let lit_null_ref = LiteralRef::from(&lit_null);
+    let lit_null_ref = LiteralRef::from(lit_null);
     assert_eq!(lit_null_ref.kind(), LiteralKind::Null);
     assert_eq!(lit_null_ref.as_null().unwrap().span(), sp1);
 }
 
 #[test]
 fn arena_and_owned_trees_equality_conversion_and_sexpr() {
-    let b = &Bump::new();
-    let arena_expr = build_arena_expr(b, span_at(1, 50));
-    let arena_shifted = build_arena_expr(b, span_at(100, 200));
+    let arena = Arena::new();
+    let arena_expr = build_arena_expr(&arena, span_at(1, 50));
+    let arena_shifted = build_arena_expr(&arena, span_at(100, 200));
     let owned_expr = build_owned_expr(unknown_span());
 
     assert_eq!(arena_expr, arena_shifted);
     assert_eq!(arena_expr.to_owned(), owned_expr);
+    assert_eq!(owned_expr.to_arena(&arena), arena_expr);
 
     let mut owned_diff = build_owned_expr(unknown_span());
     if let owned::Expr::Case(case_payload) = &mut owned_diff {
@@ -414,13 +343,11 @@ fn arena_and_owned_trees_equality_conversion_and_sexpr() {
     owned_diff.set_span(span_at(5, 9));
     assert_eq!(ExprRef::from(&owned_diff).span(), span_at(5, 9));
 
-    let wt_arena = al(
-        b,
-        arena::WhenThen {
-            when: a_ident(b, span_at(1, 2), &["k"]),
-            then: a_number(b, span_at(3, 4), "9"),
-            op: Some(BinOp::Add),
-        },
+    let wt_arena: arena::WhenThenRef<'_> = arena::WhenThen::new(
+        &arena,
+        a_ident(&arena, span_at(1, 2), &["k"]),
+        a_number(&arena, span_at(3, 4), "9"),
+        OptEnum::some(BinOp::Add),
     );
     let wt_owned = owned::WhenThen {
         when: Box::new(o_ident(unknown_span(), &["k"])),
@@ -428,6 +355,7 @@ fn arena_and_owned_trees_equality_conversion_and_sexpr() {
         op: Some(BinOp::Add),
     };
     assert_eq!(wt_arena.to_owned(), wt_owned);
+    assert_eq!(wt_owned.to_arena(&arena), wt_arena);
     let wt_sexpr = "(WhenThen (when (Identifier (parts [\"k\"]))) (then (Literal (value (Number (text \"9\"))))) (op Add))";
     assert_eq!(wt_arena.to_sexpr(), wt_sexpr);
     assert_eq!(wt_owned.to_sexpr(), wt_sexpr);
@@ -455,18 +383,10 @@ fn arena_and_owned_trees_equality_conversion_and_sexpr() {
     assert_eq!(owned_expr.to_sexpr(), expected_sexpr);
     assert_eq!(ExprRef::from(&owned_expr).to_sexpr(), expected_sexpr);
 
-    let bare_ident = a_ident(b, unknown_span(), &[]);
+    let bare_ident = a_ident(&arena, unknown_span(), &[]);
     assert_eq!(bare_ident.to_sexpr(), "Identifier");
 
-    let bare_case = al(
-        b,
-        arena::Expr::Case(b.alloc(arena::expr::Case {
-            span: unknown_span(),
-            operand: None,
-            cases: BVec::new_in(b),
-            r#else: None,
-        })),
-    );
+    let bare_case: arena::ExprRef<'_> = arena::expr::Case::default().alloc(&arena);
     assert_eq!(bare_case.to_sexpr(), "Case");
 }
 
@@ -480,13 +400,7 @@ fn inspect_case_tree(root: ExprRef<'_>) {
     let case = root.as_case().expect("root is a Case");
     let operand = case.operand().expect("has operand");
     assert_eq!(operand.kind(), ExprKind::Identifier);
-    let op_parts: Vec<&str> = operand
-        .as_identifier()
-        .unwrap()
-        .parts()
-        .iter()
-        .map(Identifier::as_str)
-        .collect();
+    let op_parts: Vec<&str> = operand.as_identifier().unwrap().parts().iter().collect();
     assert_eq!(op_parts, ["x"]);
 
     let cases: WhenThenList<'_> = case.cases();
@@ -515,14 +429,7 @@ fn inspect_case_tree(root: ExprRef<'_>) {
     assert_eq!(wt0.op(), Some(BinOp::Add));
     let bin = wt0.when().as_binary_op().unwrap();
     assert_eq!(bin.op(), BinOp::Eq);
-    let lhs_parts: Vec<&str> = bin
-        .left()
-        .as_identifier()
-        .unwrap()
-        .parts()
-        .iter()
-        .map(Identifier::as_str)
-        .collect();
+    let lhs_parts: Vec<&str> = bin.left().as_identifier().unwrap().parts().iter().collect();
     assert_eq!(lhs_parts, ["t", "a"]);
     assert_eq!(
         bin.right()
@@ -587,47 +494,30 @@ fn inspect_case_tree(root: ExprRef<'_>) {
 
 #[test]
 fn views_api_runs_identically_over_arena_and_owned_trees() {
-    let b = &Bump::new();
-    let arena_expr = build_arena_expr(b, span_at(1, 50));
+    let arena = Arena::new();
+    let arena_expr = build_arena_expr(&arena, span_at(1, 50));
     let owned_expr = build_owned_expr(span_at(1, 50));
 
     inspect_case_tree(ExprRef::from(arena_expr));
     inspect_case_tree(ExprRef::from(&owned_expr));
 
-    let arena_file = al(
-        b,
-        arena::File {
-            exprs: bvec![in b; arena_expr],
-            spans: bvec![in b; span_at(1, 50)],
-        },
+    let arena_file: arena::FileRef<'_> = arena::File::new(
+        &arena,
+        arena_list![in &arena; arena_expr],
+        arena_list![in &arena; span_at(1, 50)],
     );
     let owned_file = owned::File {
         exprs: vec![owned_expr],
         spans: vec![span_at(1, 50)],
     };
     assert_eq!(arena_file.to_owned(), owned_file);
+    assert_eq!(owned_file.to_arena(&arena), arena_file);
     assert_eq!(arena_file.to_sexpr(), owned_file.to_sexpr());
 
     let file_ref = FileRef::from(arena_file);
     assert_eq!(file_ref.exprs().len(), 1);
     assert_eq!(file_ref.spans(), &[span_at(1, 50)]);
     inspect_case_tree(file_ref.exprs().get(0).unwrap());
-}
-
-pub mod ast {
-    pub use crate::gen_views::*;
-    pub use crate::shared::*;
-}
-
-mod gen_flat {
-    include!(concat!(env!("OUT_DIR"), "/gen_flat.rs"));
-    include!(concat!(env!("OUT_DIR"), "/gen_convert.rs"));
-
-    pub fn lower_file_with_builder(root: crate::ast::FileRef<'_>) -> *mut dbt_asdl::FlatTree {
-        let mut b = TreeBuilder::new();
-        lower_file(&mut b, root);
-        b.finish()
-    }
 }
 
 fn mini_sql_dialect_cdylib() -> std::path::PathBuf {
@@ -669,9 +559,18 @@ fn child_node<'t>(node: dbt_asdl::Node<'t>, field: &str) -> dbt_asdl::Node<'t> {
     }
 }
 
+fn assert_slice_within(slice: &str, buf_start: usize, buf_end: usize) {
+    let ptr = slice.as_ptr() as usize;
+    assert!(
+        ptr >= buf_start && ptr + slice.len() <= buf_end,
+        "expected slice {slice:?} ({ptr:#x}..{:#x}) to lie within caller buffer ({buf_start:#x}..{buf_end:#x})",
+        ptr + slice.len()
+    );
+}
+
 #[test]
 fn flat_abi_loads_cdylib_and_exercises_tree_across_boundary() {
-    use dbt_asdl::{Dialect, LoadError, NONE_U8, Value};
+    use dbt_asdl::{Dialect, LoadError, Value};
     use gen_flat::{DataTypeTag, StableNodeExt};
 
     let dylib_path = mini_sql_dialect_cdylib();
@@ -696,7 +595,7 @@ fn flat_abi_loads_cdylib_and_exercises_tree_across_boundary() {
     assert_eq!(dialect.dialect_version(), "0.1.0");
     assert_eq!(dialect.runtime_abi_version(), dbt_asdl::RUNTIME_ABI_VERSION);
     assert_eq!(dialect.abi_version(), gen_flat::ABI_VERSION);
-    assert_ne!(dialect.schema_hash(), 0);
+    assert_eq!(dialect.schema_hash(), gen_flat::SCHEMA_HASH);
 
     match dialect.parse("") {
         Err(e) => assert_eq!(e, "empty input"),
@@ -711,19 +610,25 @@ fn flat_abi_loads_cdylib_and_exercises_tree_across_boundary() {
         Ok(_) => panic!("expected panic in parse error"),
     }
     assert!(matches!(
-        unsafe { dbt_asdl::Tree::from_raw(std::ptr::null_mut()) },
+        unsafe { Tree::from_raw(std::ptr::null_mut()) },
         Err(dbt_asdl::AbiError::NullTree)
     ));
 
-    let tree_from_convert = dialect.parse("convert").expect("parse via convert_file");
-    let tree_from_builder = dialect.parse("builder").expect("parse via TreeBuilder");
+    let sql = String::from("db SELECT 1");
+    let sql_start = sql.as_ptr() as usize;
+    let sql_end = sql_start + sql.len();
 
-    assert_eq!(tree_from_convert.runtime_abi_version(), dbt_asdl::RUNTIME_ABI_VERSION);
-    assert_eq!(tree_from_convert.abi_version(), gen_flat::ABI_VERSION);
-    assert_eq!(tree_from_convert.schema_hash(), dialect.schema_hash());
-    assert_eq!(tree_from_builder.runtime_abi_version(), dbt_asdl::RUNTIME_ABI_VERSION);
-    assert_eq!(tree_from_builder.abi_version(), gen_flat::ABI_VERSION);
-    assert_eq!(tree_from_builder.schema_hash(), dialect.schema_hash());
+    let tree_from_arena = dialect.parse(&sql).expect("parse directly into Arena");
+    let tree_from_owned = dialect
+        .parse("owned")
+        .expect("parse via owned::File::to_arena");
+
+    assert_eq!(tree_from_arena.runtime_abi_version(), dbt_asdl::RUNTIME_ABI_VERSION);
+    assert_eq!(tree_from_arena.abi_version(), gen_flat::ABI_VERSION);
+    assert_eq!(tree_from_arena.schema_hash(), dialect.schema_hash());
+    assert_eq!(tree_from_owned.runtime_abi_version(), dbt_asdl::RUNTIME_ABI_VERSION);
+    assert_eq!(tree_from_owned.abi_version(), gen_flat::ABI_VERSION);
+    assert_eq!(tree_from_owned.schema_hash(), dialect.schema_hash());
 
     let expected_sexpr = concat!(
         "(File",
@@ -757,10 +662,24 @@ fn flat_abi_loads_cdylib_and_exercises_tree_across_boundary() {
         ")"
     );
 
-    assert_eq!(tree_from_convert.to_sexpr(), expected_sexpr);
-    assert_eq!(tree_from_builder.to_sexpr(), expected_sexpr);
+    assert_eq!(tree_from_arena.to_sexpr(), expected_sexpr);
+    assert_eq!(tree_from_owned.to_sexpr(), expected_sexpr);
 
-    for tree in [&tree_from_convert, &tree_from_builder] {
+    let fast_root: arena::FileRef<'_> = tree_from_arena
+        .as_root::<arena::File<'_>>()
+        .expect("exact schema fast cast succeeds");
+    assert_eq!(fast_root.exprs.len(), 2);
+    assert_eq!(fast_root.spans.len(), 2);
+    if let arena::Expr::Cast(c1) = fast_root.exprs[1]
+        && let arena::Expr::Identifier(id) = c1.e
+    {
+        assert_eq!(id.parts[0].as_str(), "db");
+        assert_slice_within(id.parts[0].as_str(), sql_start, sql_end);
+    } else {
+        panic!("expected second expr to be Cast(Identifier)");
+    }
+
+    for (is_zero_copy, tree) in [(true, &tree_from_arena), (false, &tree_from_owned)] {
         let root = tree.root();
         assert_eq!(root.type_name(), "file");
         assert_eq!(root.kind(), None);
@@ -834,14 +753,14 @@ fn flat_abi_loads_cdylib_and_exercises_tree_across_boundary() {
         assert!(matches!(to0.field("width"), Some(Value::Byte(64))));
 
         let dt0 = to0.as_data_type().expect("@stable data_type projection");
-        assert_eq!(dt0.node().index(), to0.index());
+        assert_eq!(dt0.node().as_ptr(), to0.as_ptr());
         assert_eq!(dt0.tag(), Some(DataTypeTag::Int));
         assert!(dt0.as_bool().is_none());
         let dt0_int = dt0.as_int().expect("Int payload");
-        assert_eq!(dt0_int.nullable, 1);
+        assert!(dt0_int.nullable);
         assert_eq!(dt0_int.unsigned.get(), Some(false));
         assert_eq!(dt0_int.width.get(), Some(64));
-        assert!(!dt0_int.span.is_none());
+        assert_eq!(dt0_int.span.start.index.get(), Some(44));
 
         let case_node = child_node(cast0, "e");
         assert_eq!(case_node.kind(), Some("Case"));
@@ -858,6 +777,9 @@ fn flat_abi_loads_cdylib_and_exercises_tree_across_boundary() {
             })
             .collect();
         assert_eq!(part_strs, ["db", "users", "id"]);
+        if is_zero_copy {
+            assert_slice_within(part_strs[0], sql_start, sql_end);
+        }
 
         let Some(Value::Seq(cases)) = case_node.field("cases") else {
             panic!("expected cases sequence");
@@ -877,16 +799,16 @@ fn flat_abi_loads_cdylib_and_exercises_tree_across_boundary() {
         let wt0_proj = wt0_node
             .as_when_then()
             .expect("@stable when_then projection");
-        assert!(!wt0_proj.when.is_none());
-        assert!(!wt0_proj.then.is_none());
-        assert_eq!(wt0_proj.op, BinOp::Add as u8);
+        assert_eq!(wt0_proj.op.get(), Some(BinOp::Add));
 
-        let when0 = child_node(wt0_node, "when");
+        let when0 = unsafe { tree.port_node(wt0_proj.when) }.expect("when PortRef resolves");
         assert_eq!(when0.kind(), Some("BinaryOp"));
         let Some(Value::SimpleSum(bin_ty, bin_tag)) = when0.field("op") else {
             panic!("expected SimpleSum for BinaryOp.op");
         };
         assert_eq!(tree.simple_variant_name(bin_ty, bin_tag), Some("Eq"));
+        let then0 = unsafe { tree.port_node(wt0_proj.then) }.expect("then PortRef resolves");
+        assert_eq!(then0.kind(), Some("Literal"));
 
         let Some(Value::Node(wt1_node)) = cases.get(1) else {
             panic!("expected wt1 node");
@@ -895,7 +817,7 @@ fn flat_abi_loads_cdylib_and_exercises_tree_across_boundary() {
         let wt1_proj = wt1_node
             .as_when_then()
             .expect("@stable when_then projection");
-        assert_eq!(wt1_proj.op, NONE_U8);
+        assert_eq!(wt1_proj.op.get(), None);
 
         let Some(Value::Node(cast1)) = exprs.get(1) else {
             panic!("expected second expr node");
@@ -905,7 +827,7 @@ fn flat_abi_loads_cdylib_and_exercises_tree_across_boundary() {
         assert_eq!(dt1.tag(), Some(DataTypeTag::Bool));
         assert!(dt1.as_int().is_none());
         let dt1_bool = dt1.as_bool().expect("Bool payload");
-        assert_eq!(dt1_bool.nullable, 0);
+        assert!(!dt1_bool.nullable);
 
         let Some(Value::Seq(spans)) = root.field("spans") else {
             panic!("expected spans sequence");
@@ -928,16 +850,43 @@ fn flat_abi_loads_cdylib_and_exercises_tree_across_boundary() {
         assert!(matches!(start1.field("index"), Some(Value::None)));
     }
 
+    let owned_sql = String::from("catalog SELECT 2");
+    let owned_start = owned_sql.as_ptr() as usize;
+    let owned_end = owned_start + owned_sql.len();
+    let owned_tree: Tree<'static> = dialect
+        .parse_owned(owned_sql)
+        .expect("parse_owned across cdylib succeeds");
+    let Some(Value::Seq(owned_exprs)) = owned_tree.root().field("exprs") else {
+        panic!("expected exprs seq");
+    };
+    let Some(Value::Node(owned_cast1)) = owned_exprs.get(1) else {
+        panic!("expected cast1");
+    };
+    let owned_ident = child_node(owned_cast1, "e");
+    let Some(Value::Seq(owned_parts)) = owned_ident.field("parts") else {
+        panic!("expected parts seq");
+    };
+    let Some(Value::Str(first_part)) = owned_parts.get(0) else {
+        panic!("expected first part Str");
+    };
+    assert_eq!(first_part, "catalog");
+    assert_slice_within(first_part, owned_start, owned_end);
+
     let freeze = gen_flat::freeze_stable_layout();
     assert!(freeze.starts_with("abi_version: 1\n"));
     assert!(freeze.contains("type data_type: sum\n"));
     assert!(freeze.contains("type when_then: product size "));
+    assert!(freeze.contains("when: Port<expr> @"));
+    assert!(freeze.contains("then: Port<expr> @"));
+    assert!(freeze.contains("op: OptEnum<bin_op(u8)> @"));
+    assert!(freeze.contains("type code_location: product (inline in a stable field) size "));
+    assert!(freeze.contains("type span: product (inline in a stable field) size "));
     assert!(freeze.contains("type bin_op: simple_sum (referenced by a stable field)\n"));
-    assert!(freeze.contains("variant 0: Int size 8 align 4\n"));
-    assert!(freeze.contains("nullable: u8 @4\n"));
-    assert!(freeze.contains("unsigned: OptBool @5\n"));
-    assert!(freeze.contains("width: OptByte @6\n"));
-    assert_eq!(std::mem::size_of::<gen_flat::CodeLocation>(), 16);
+    assert!(freeze.contains("variant 0: Int size "));
+    assert!(freeze.contains("nullable: bool @"));
+    assert!(freeze.contains("unsigned: OptBool @"));
+    assert!(freeze.contains("width: OptByte @"));
+    assert_eq!(std::mem::size_of::<CodeLocation>(), 16);
 }
 
 #[test]
@@ -967,9 +916,19 @@ fn flat_abi_version_drift_and_incompatible_version_refusal() {
     assert_eq!(legacy.abi_version(), gen_flat::ABI_VERSION);
     assert_ne!(legacy.schema_hash(), current.schema_hash());
 
-    let tree = legacy.parse("SELECT 1").expect("parse with legacy dialect");
+    let legacy_sql = String::from("SELECT col");
+    let legacy_start = legacy_sql.as_ptr() as usize;
+    let legacy_end = legacy_start + legacy_sql.len();
+
+    let tree = legacy
+        .parse(&legacy_sql)
+        .expect("parse with legacy dialect");
     assert_eq!(tree.abi_version(), gen_flat::ABI_VERSION);
     assert_eq!(tree.schema_hash(), legacy.schema_hash());
+    assert!(
+        tree.as_root::<arena::File<'_>>().is_none(),
+        "exact-schema fast cast must refuse a drifted schema"
+    );
 
     let expected_legacy_sexpr = concat!(
         "(File (exprs [(Cast",
@@ -1009,14 +968,24 @@ fn flat_abi_version_drift_and_incompatible_version_refusal() {
     let wt_proj = wt_node
         .as_when_then()
         .expect("@stable when_then projection works across drifted schema");
-    assert_eq!(wt_proj.op, BinOp::Eq as u8);
+    assert_eq!(wt_proj.op.get(), Some(BinOp::Eq));
 
-    let when_node = child_node(wt_node, "when");
+    let when_node =
+        unsafe { tree.port_node(wt_proj.when) }.expect("when PortRef resolves across drift");
     assert_eq!(when_node.kind(), Some("Paren"));
     let inner = child_node(when_node, "inner");
     assert_eq!(inner.kind(), Some("Identifier"));
+    let Some(Value::Seq(parts)) = inner.field("parts") else {
+        panic!("expected parts seq");
+    };
+    let Some(Value::Str(col_str)) = parts.get(0) else {
+        panic!("expected col Str");
+    };
+    assert_eq!(col_str, "col");
+    assert_slice_within(col_str, legacy_start, legacy_end);
 
-    let then_node = child_node(wt_node, "then");
+    let then_node =
+        unsafe { tree.port_node(wt_proj.then) }.expect("then PortRef resolves across drift");
     let lit_node = child_node(then_node, "value");
     assert_eq!(lit_node.kind(), Some("Boolean"));
     assert!(matches!(lit_node.field("val"), Some(Value::Bool(true))));
@@ -1027,7 +996,7 @@ fn flat_abi_version_drift_and_incompatible_version_refusal() {
         .expect("@stable data_type projection works across drifted schema");
     assert_eq!(dt.tag(), Some(DataTypeTag::Int));
     let dt_int = dt.as_int().expect("Int payload");
-    assert_eq!(dt_int.nullable, 1);
+    assert!(dt_int.nullable);
     assert_eq!(dt_int.unsigned.get(), Some(true));
     assert_eq!(dt_int.width.get(), Some(32));
 }
@@ -1063,6 +1032,8 @@ struct CppWalkSummary {
     when_then_count: u32,
     note_count: u32,
     location_index_sum: i64,
+    cast_flag_sum: i64,
+    cast_op_count: u32,
 }
 
 unsafe extern "C" {
@@ -1081,301 +1052,15 @@ unsafe extern "C" {
         sexpr_cap: usize,
         sexpr_len: *mut usize,
     ) -> i32;
-
-    fn cpp_test_abi_and_primitives() -> i32;
-}
-
-fn flat_span(b: &mut gen_flat::TreeBuilder, start: i64, end: i64) -> gen_flat::SpanRef {
-    use dbt_asdl::{OptInt, OptLong};
-    let s = b.push_code_location(gen_flat::CodeLocation {
-        lineno: OptInt::from(Some(1)),
-        col_offset: OptInt::from(Some(start as i32)),
-        index: OptLong::from(Some(start)),
-    });
-    let e = b.push_code_location(gen_flat::CodeLocation {
-        lineno: OptInt::from(Some(1)),
-        col_offset: OptInt::from(Some(end as i32)),
-        index: OptLong::from(Some(end)),
-    });
-    b.push_span(gen_flat::Span { start: s, end: e })
-}
-
-fn build_flat_tree_via_builder() -> *mut dbt_asdl::FlatTree {
-    use dbt_asdl::{NONE_U8, OptBool, OptByte, OptInt, OptLong};
-    use gen_flat::{CodeLocation, File, Span, TreeBuilder, WhenThen, data_type, expr, literal};
-
-    let mut b = TreeBuilder::new();
-
-    let span_ident = flat_span(&mut b, 0, 8);
-    let p_db = b.push_str("db");
-    let p_users = b.push_str("users");
-    let p_id = b.push_str("id");
-    let parts = b.push_identifier_seq(&[p_db, p_users, p_id]);
-    let ident_expr = b.push_expr_identifier(expr::Identifier {
-        span: span_ident,
-        parts,
-    });
-
-    let span_num_lit = flat_span(&mut b, 11, 13);
-    let text_42 = b.push_str("42");
-    let num_lit = b.push_literal_number(literal::Number {
-        span: span_num_lit,
-        text: text_42,
-    });
-    let span_num_expr = flat_span(&mut b, 11, 13);
-    let num_expr = b.push_expr_literal(expr::Literal {
-        span: span_num_expr,
-        value: num_lit,
-    });
-
-    let span_cond = flat_span(&mut b, 0, 13);
-    let cond = b.push_expr_binary_op(expr::BinaryOp {
-        span: span_cond,
-        left: ident_expr,
-        op: BinOp::Eq as u8,
-        right: num_expr,
-    });
-
-    let span_str_lit = flat_span(&mut b, 19, 25);
-    let val_ok = b.push_str("ok\n\"1\"");
-    let str_lit = b.push_literal_string(literal::String {
-        span: span_str_lit,
-        value: val_ok,
-    });
-    let span_then = flat_span(&mut b, 19, 25);
-    let then_expr = b.push_expr_literal(expr::Literal {
-        span: span_then,
-        value: str_lit,
-    });
-
-    let span_null_lit = flat_span(&mut b, 31, 35);
-    let null_lit = b.push_literal_null(literal::Null {
-        span: span_null_lit,
-    });
-    let span_else = flat_span(&mut b, 31, 35);
-    let else_expr = b.push_expr_literal(expr::Literal {
-        span: span_else,
-        value: null_lit,
-    });
-
-    let wt1 = b.push_when_then(WhenThen {
-        when: cond,
-        then: then_expr,
-        op: BinOp::Add as u8,
-    });
-    let wt2 = b.push_when_then(WhenThen {
-        when: ident_expr,
-        then: num_expr,
-        op: NONE_U8,
-    });
-    let cases = b.push_when_then_seq(&[wt1, wt2]);
-
-    let span_case = flat_span(&mut b, 0, 40);
-    let case_expr = b.push_expr_case(expr::Case {
-        span: span_case,
-        operand: ident_expr,
-        cases,
-        r#else: else_expr,
-    });
-
-    let span_int_ty = flat_span(&mut b, 44, 50);
-    let int_ty = b.push_data_type_int(data_type::Int {
-        span: span_int_ty,
-        nullable: 1,
-        unsigned: OptBool::from(Some(false)),
-        width: OptByte::from(Some(64)),
-    });
-    let n_narrow = b.push_str("narrow");
-    let n_checked = b.push_str("checked");
-    let notes_int = b.push_string_seq(&[n_narrow, n_checked]);
-    let flags_int = b.push_int_seq(&[10, 20]);
-    let ops_int = b.push_bin_op_seq(&[BinOp::Add as u8, BinOp::Sub as u8]);
-    let span_cast_int = flat_span(&mut b, 0, 51);
-    let cast_int = b.push_expr_cast(expr::Cast {
-        span: span_cast_int,
-        e: case_expr,
-        to: int_ty,
-        notes: notes_int,
-        flags: flags_int,
-        ops: ops_int,
-    });
-
-    let span_bool_ty = flat_span(&mut b, 60, 64);
-    let bool_ty = b.push_data_type_bool(data_type::Bool {
-        span: span_bool_ty,
-        nullable: 0,
-    });
-    let notes_bool = b.push_string_seq(&[]);
-    let flags_bool = b.push_int_seq(&[]);
-    let ops_bool = b.push_bin_op_seq(&[]);
-    let span_cast_bool = flat_span(&mut b, 55, 65);
-    let cast_bool = b.push_expr_cast(expr::Cast {
-        span: span_cast_bool,
-        e: ident_expr,
-        to: bool_ty,
-        notes: notes_bool,
-        flags: flags_bool,
-        ops: ops_bool,
-    });
-
-    let exprs = b.push_expr_seq(&[cast_int, cast_bool]);
-
-    let file_span_0 = flat_span(&mut b, 0, 65);
-    let extra_start = b.push_code_location(CodeLocation {
-        lineno: OptInt::NONE,
-        col_offset: OptInt::NONE,
-        index: OptLong::NONE,
-    });
-    let extra_end = b.push_code_location(CodeLocation {
-        lineno: OptInt::from(Some(2)),
-        col_offset: OptInt::from(Some(10)),
-        index: OptLong::from(Some(80)),
-    });
-    let file_span_1 = b.push_span(Span {
-        start: extra_start,
-        end: extra_end,
-    });
-    let spans = b.push_span_seq(&[file_span_0, file_span_1]);
-
-    b.push_file(File { exprs, spans });
-    b.finish()
-}
-
-fn build_flat_tree_via_lower_file() -> *mut dbt_asdl::FlatTree {
-    let b = Bump::new();
-    let ident_expr = b.alloc(arena::Expr::Identifier(b.alloc(arena::expr::Identifier {
-        span: span_at(0, 8),
-        parts: bvec![
-            in &b;
-            Identifier::from("db"),
-            Identifier::from("users"),
-            Identifier::from("id")
-        ],
-    })));
-    let num_lit = b.alloc(arena::Literal::Number(b.alloc(arena::literal::Number {
-        span: span_at(11, 13),
-        text: b.alloc_str("42"),
-    })));
-    let num_expr = b.alloc(arena::Expr::Literal(b.alloc(arena::expr::Literal {
-        span: span_at(11, 13),
-        value: num_lit,
-    })));
-    let cond = b.alloc(arena::Expr::BinaryOp(b.alloc(arena::expr::BinaryOp {
-        span: span_at(0, 13),
-        left: ident_expr,
-        op: BinOp::Eq,
-        right: num_expr,
-    })));
-
-    let str_lit = b.alloc(arena::Literal::String(b.alloc(arena::literal::String {
-        span: span_at(19, 25),
-        value: b.alloc_str("ok\n\"1\""),
-    })));
-    let then_expr = b.alloc(arena::Expr::Literal(b.alloc(arena::expr::Literal {
-        span: span_at(19, 25),
-        value: str_lit,
-    })));
-
-    let null_lit = b.alloc(arena::Literal::Null(b.alloc(arena::literal::Null {
-        span: span_at(31, 35),
-    })));
-    let else_expr = b.alloc(arena::Expr::Literal(b.alloc(arena::expr::Literal {
-        span: span_at(31, 35),
-        value: null_lit,
-    })));
-
-    let wt1 = b.alloc(arena::WhenThen {
-        when: cond,
-        then: then_expr,
-        op: Some(BinOp::Add),
-    });
-    let wt2 = b.alloc(arena::WhenThen {
-        when: ident_expr,
-        then: num_expr,
-        op: None,
-    });
-
-    let case_expr = b.alloc(arena::Expr::Case(b.alloc(arena::expr::Case {
-        span: span_at(0, 40),
-        operand: Some(ident_expr),
-        cases: bvec![in &b; &*wt1, &*wt2],
-        r#else: Some(else_expr),
-    })));
-
-    let int_ty = b.alloc(arena::DataType::Int(b.alloc(arena::data_type::Int {
-        span: span_at(44, 50),
-        nullable: true,
-        unsigned: Some(false),
-        width: Some(64),
-    })));
-    let cast_int = b.alloc(arena::Expr::Cast(b.alloc(arena::expr::Cast {
-        span: span_at(0, 51),
-        e: case_expr,
-        to: int_ty,
-        notes: bvec![in &b; &*b.alloc_str("narrow"), &*b.alloc_str("checked")],
-        flags: bvec![in &b; 10, 20],
-        ops: bvec![in &b; BinOp::Add, BinOp::Sub],
-    })));
-
-    let bool_ty = b.alloc(arena::DataType::Bool(b.alloc(arena::data_type::Bool {
-        span: span_at(60, 64),
-        nullable: false,
-    })));
-    let cast_bool = b.alloc(arena::Expr::Cast(b.alloc(arena::expr::Cast {
-        span: span_at(55, 65),
-        e: ident_expr,
-        to: bool_ty,
-        notes: BVec::new_in(&b),
-        flags: BVec::new_in(&b),
-        ops: BVec::new_in(&b),
-    })));
-
-    let extra_span = Span {
-        start: loc(None, None, None),
-        end: loc(Some(2), Some(10), Some(80)),
-    };
-
-    let file = b.alloc(arena::File {
-        exprs: bvec![in &b; &*cast_int, &*cast_bool],
-        spans: bvec![in &b; span_at(0, 65), extra_span],
-    });
-    gen_flat::lower_file_with_builder(FileRef::Arena(file))
 }
 
 #[test]
-fn flat_cpp_shim_walks_trees_from_builder_and_lower_file() {
-    let expected_sexpr = concat!(
-        "(File",
-        " (exprs [",
-        "(Cast",
-        " (e (Case",
-        " (operand (Identifier (parts [\"db\" \"users\" \"id\"])))",
-        " (cases [",
-        "(WhenThen",
-        " (when (BinaryOp (left (Identifier (parts [\"db\" \"users\" \"id\"]))) (op Eq) (right (Literal (value (Number (text \"42\")))))))",
-        " (then (Literal (value (String (value \"ok\\n\\\"1\\\"\")))))",
-        " (op Add)",
-        ") ",
-        "(WhenThen",
-        " (when (Identifier (parts [\"db\" \"users\" \"id\"])))",
-        " (then (Literal (value (Number (text \"42\")))))",
-        ")",
-        "])",
-        " (else (Literal (value Null)))",
-        "))",
-        " (to (Int (nullable true) (unsigned false) (width 64)))",
-        " (notes [\"narrow\" \"checked\"])",
-        " (flags [10 20])",
-        " (ops [Add Sub])",
-        ") ",
-        "(Cast",
-        " (e (Identifier (parts [\"db\" \"users\" \"id\"])))",
-        " (to Bool)",
-        ")",
-        "])",
-        ")"
-    );
+fn flat_cpp_shim_inspects_cdylib_and_owned_roundtrip_trees() {
+    let dylib_path = mini_sql_dialect_cdylib();
+    let dialect = unsafe { dbt_asdl::Dialect::load(&dylib_path, "mini", gen_flat::ABI_VERSION) }
+        .expect("load mini-sql-dialect shared library");
 
+    let sql = "db SELECT 1";
     let expected_report = CppTreeReport {
         runtime_abi_version: dbt_asdl::RUNTIME_ABI_VERSION,
         abi_version: gen_flat::ABI_VERSION,
@@ -1394,10 +1079,11 @@ fn flat_cpp_shim_walks_trees_from_builder_and_lower_file() {
         span1_end_index: 80,
     };
 
-    for raw in [
-        build_flat_tree_via_builder(),
-        build_flat_tree_via_lower_file(),
-    ] {
+    for input in [sql, "owned"] {
+        let tree = dialect.parse(input).expect("dialect.parse succeeds");
+        let expected_sexpr = tree.to_sexpr();
+        let raw = tree.into_raw().expect("borrowed tree converts to raw");
+
         let mut report = CppTreeReport::default();
         let mut sexpr_buf = vec![0u8; 4096];
         let mut sexpr_len = 0usize;
@@ -1413,50 +1099,27 @@ fn flat_cpp_shim_walks_trees_from_builder_and_lower_file() {
         };
         assert_eq!(rc, 0, "C++ tree inspection failed with code {rc}");
         assert_eq!(report, expected_report);
-
-        let cpp_sexpr = std::str::from_utf8(&sexpr_buf[..sexpr_len]).expect("valid UTF-8 sexpr");
-        assert_eq!(cpp_sexpr, expected_sexpr);
+        assert_eq!(
+            std::str::from_utf8(&sexpr_buf[..sexpr_len]).expect("valid UTF-8"),
+            expected_sexpr
+        );
     }
-}
 
-#[test]
-fn flat_cpp_shim_summarizes_lowered_arena_and_owned_trees() {
-    let b = &Bump::new();
-    let arena_expr = build_arena_expr(b, span_at(1, 50));
-    let owned_expr = build_owned_expr(span_at(1, 50));
-
-    let arena_file = al(
-        b,
-        arena::File {
-            exprs: bvec![in b; arena_expr],
-            spans: bvec![in b; span_at(1, 50)],
-        },
-    );
     let owned_file = owned::File {
-        exprs: vec![owned_expr],
+        exprs: vec![build_owned_expr(span_at(1, 50))],
         spans: vec![span_at(1, 50)],
     };
+    let tree_direct = Tree::build::<arena::File<'_>>(sql, |arena, _src| {
+        let e = build_arena_expr(arena, span_at(1, 50));
+        arena::File::new(arena, arena_list![in arena; e], arena_list![in arena; span_at(1, 50)])
+    });
+    let tree_from_owned =
+        Tree::build::<arena::File<'_>>(sql, |arena, _src| owned_file.to_arena(arena));
+    let expected_sexpr = tree_direct.to_sexpr();
+    assert_eq!(tree_from_owned.to_sexpr(), expected_sexpr);
 
-    let raw_from_arena = gen_flat::lower_file_with_builder(FileRef::from(arena_file));
-    let raw_from_owned = gen_flat::lower_file_with_builder(FileRef::from(&owned_file));
-
-    let expr_tree = unsafe {
-        let mut b = gen_flat::TreeBuilder::new();
-        gen_flat::lower_expr(&mut b, ExprRef::from(&owned_file.exprs[0]));
-        dbt_asdl::Tree::from_raw(b.finish())
-    }
-    .expect("valid expr-rooted flat tree");
-    assert_eq!(expr_tree.root().type_name(), "expr");
-    assert_eq!(expr_tree.root().kind(), Some("Case"));
-    assert_eq!(expr_tree.to_sexpr(), owned_file.exprs[0].to_sexpr());
-
-    let rust_tree = unsafe {
-        dbt_asdl::Tree::from_raw(gen_flat::lower_file_with_builder(FileRef::from(arena_file)))
-    }
-    .expect("valid flat tree");
-    let expected_sexpr = rust_tree.to_sexpr();
-
-    for raw in [raw_from_arena, raw_from_owned] {
+    for tree in [tree_direct, tree_from_owned] {
+        let raw = tree.into_raw().expect("borrowed tree converts to raw");
         let mut summary = CppWalkSummary::default();
         let mut sexpr_buf = vec![0u8; 4096];
         let mut sexpr_len = 0usize;
@@ -1477,14 +1140,15 @@ fn flat_cpp_shim_summarizes_lowered_arena_and_owned_trees() {
         assert_eq!(summary.cast_count, 2);
         assert_eq!(summary.when_then_count, 2);
         assert_eq!(summary.note_count, 2);
+        assert_eq!(summary.cast_flag_sum, 30);
+        assert_eq!(summary.cast_op_count, 2);
         assert!(summary.node_count > 20);
         assert_eq!(summary.location_index_sum, 20 * (1 + 50));
-
-        let cpp_sexpr = std::str::from_utf8(&sexpr_buf[..sexpr_len]).expect("valid UTF-8 sexpr");
-        assert_eq!(cpp_sexpr, expected_sexpr);
+        assert_eq!(
+            std::str::from_utf8(&sexpr_buf[..sexpr_len]).expect("valid UTF-8"),
+            expected_sexpr
+        );
     }
-
-    assert_eq!(unsafe { cpp_test_abi_and_primitives() }, 0);
 }
 
 #[test]

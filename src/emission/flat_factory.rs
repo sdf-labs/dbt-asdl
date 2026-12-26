@@ -349,11 +349,11 @@ fn builtin_enc(ty: &str) -> Option<&'static str> {
     }
 }
 
-fn product_rust_ty(info: &FlatTypeInfo, lt: &str) -> String {
+fn product_rust_ty(info: &FlatTypeInfo, lt: &str, mod_prefix: &str) -> String {
     if info.shared {
-        format!("crate::shared::{}", info.rust)
+        format!("{mod_prefix}::shared::{}", info.rust)
     } else {
-        format!("crate::arena::{}{lt}", info.rust)
+        format!("{mod_prefix}::arena::{}{lt}", info.rust)
     }
 }
 
@@ -362,13 +362,14 @@ fn payload_rust_ty(
     ctor: &crate::asdl::Constructor,
     infos: &HashMap<String, FlatTypeInfo>,
     lt: &str,
+    mod_prefix: &str,
 ) -> String {
     let mod_name = uncamel(&sum.rust);
     let c_rust = camel(&ctor.name);
     if sum.payload_has_lifetime(ctor, infos) {
-        format!("crate::arena::{mod_name}::{c_rust}{lt}")
+        format!("{mod_prefix}::arena::{mod_name}::{c_rust}{lt}")
     } else {
-        format!("crate::arena::{mod_name}::{c_rust}")
+        format!("{mod_prefix}::arena::{mod_name}::{c_rust}")
     }
 }
 
@@ -390,6 +391,7 @@ fn proj_field_ty(
     f: &Field,
     infos: &HashMap<String, FlatTypeInfo>,
     port_prefix: &str,
+    mod_prefix: &str,
     port_target_set: &mut HashSet<String>,
 ) -> String {
     let t = f.ty.as_str();
@@ -405,9 +407,9 @@ fn proj_field_ty(
             _ => {
                 let ti = &infos[t];
                 if ti.kind == FlatInfoKind::SimpleSum {
-                    format!("dbt_asdl::ArenaList<'t, crate::shared::{}>", ti.rust)
+                    format!("dbt_asdl::ArenaList<'t, {mod_prefix}::shared::{}>", ti.rust)
                 } else if ti.plain {
-                    format!("dbt_asdl::ArenaList<'t, {}>", product_rust_ty(ti, "<'t>"))
+                    format!("dbt_asdl::ArenaList<'t, {}>", product_rust_ty(ti, "<'t>", mod_prefix))
                 } else {
                     port_target_set.insert(ti.name.clone());
                     format!(
@@ -428,7 +430,7 @@ fn proj_field_ty(
             _ => {
                 let ti = &infos[t];
                 if ti.kind == FlatInfoKind::SimpleSum {
-                    format!("dbt_asdl::OptEnum<crate::shared::{}>", ti.rust)
+                    format!("dbt_asdl::OptEnum<{mod_prefix}::shared::{}>", ti.rust)
                 } else {
                     port_target_set.insert(ti.name.clone());
                     format!("dbt_asdl::OptPortRef<'t, {port_prefix}::{}>", ti.rust)
@@ -445,9 +447,9 @@ fn proj_field_ty(
         _ => {
             let ti = &infos[t];
             if ti.kind == FlatInfoKind::SimpleSum {
-                format!("crate::shared::{}", ti.rust)
+                format!("{mod_prefix}::shared::{}", ti.rust)
             } else if ti.plain {
-                product_rust_ty(ti, "<'t>")
+                product_rust_ty(ti, "<'t>", mod_prefix)
             } else {
                 port_target_set.insert(ti.name.clone());
                 format!("dbt_asdl::PortRef<'t, {port_prefix}::{}>", ti.rust)
@@ -474,6 +476,7 @@ fn build_proj_fields(
     fields: &[Field],
     infos: &HashMap<String, FlatTypeInfo>,
     port_prefix: &str,
+    mod_prefix: &str,
     port_target_set: &mut HashSet<String>,
 ) -> (Vec<&'static str>, Vec<FlatRecordFieldModel>) {
     let copyable = fields.iter().all(|f| proj_field_is_copy(f, infos));
@@ -488,7 +491,7 @@ fn build_proj_fields(
             let fname = f.name.as_deref().unwrap();
             FlatRecordFieldModel {
                 rust_name: rust_field(fname),
-                ty: proj_field_ty(f, infos, port_prefix, port_target_set),
+                ty: proj_field_ty(f, infos, port_prefix, mod_prefix, port_target_set),
             }
         })
         .collect();
@@ -642,11 +645,16 @@ fn build_stable_and_freeze(
         match info.kind {
             FlatInfoKind::Product => {
                 let rec_fields = info.record_fields(None);
-                let arena_ty_static = product_rust_ty(info, "<'static>");
+                let arena_ty_static = product_rust_ty(info, "<'static>", "super");
                 let needs_proj = rec_fields.iter().any(|f| has_port_edge(f, infos));
                 let (proj_ty, proj_ty_static) = if needs_proj {
-                    let (derives, fields) =
-                        build_proj_fields(&rec_fields, infos, "port", &mut port_target_set);
+                    let (derives, fields) = build_proj_fields(
+                        &rec_fields,
+                        infos,
+                        "port",
+                        "super",
+                        &mut port_target_set,
+                    );
                     stable_records.push(FlatStableRecordModel::Product {
                         name: info.name.clone(),
                         rust_name: info.rust.clone(),
@@ -656,7 +664,7 @@ fn build_stable_and_freeze(
                     });
                     (format!("{}<'t>", info.rust), format!("{}<'static>", info.rust))
                 } else {
-                    (product_rust_ty(info, "<'t>"), arena_ty_static.clone())
+                    (product_rust_ty(info, "<'t>", "super"), arena_ty_static.clone())
                 };
                 stable_projections.push(FlatStableProjModel::Product {
                     name: info.name.clone(),
@@ -694,18 +702,24 @@ fn build_stable_and_freeze(
                         continue;
                     }
                     let rec_fields = info.record_fields(Some(c));
-                    let arena_ty_static = payload_rust_ty(info, c, infos, "<'static>");
                     let needs_proj = rec_fields.iter().any(|f| has_port_edge(f, infos));
                     let (proj_ty, proj_ty_static) = if needs_proj {
                         let (derives, fields) = build_proj_fields(
                             &rec_fields,
                             infos,
                             "super::port",
+                            "super::super",
                             &mut port_target_set,
                         );
                         proj_ctors.push(FlatStableCtorRecordModel {
                             rust_name: rust_name.clone(),
-                            arena_ty_static: arena_ty_static.clone(),
+                            arena_ty_static: payload_rust_ty(
+                                info,
+                                c,
+                                infos,
+                                "<'static>",
+                                "super::super",
+                            ),
                             derives,
                             fields,
                         });
@@ -714,7 +728,10 @@ fn build_stable_and_freeze(
                             format!("{mod_name}::{rust_name}<'static>"),
                         )
                     } else {
-                        (payload_rust_ty(info, c, infos, "<'t>"), arena_ty_static)
+                        (
+                            payload_rust_ty(info, c, infos, "<'t>", "super"),
+                            payload_rust_ty(info, c, infos, "<'static>", "super"),
+                        )
                     };
                     view_ctors.push(FlatStableCtorModel {
                         snake_name: uncamel(&rust_name),
@@ -784,7 +801,7 @@ fn build_stable_and_freeze(
             let mut dummy_simple = HashSet::new();
             FlatFreezeInlineProductModel {
                 name: info.name.clone(),
-                ty_static: product_rust_ty(info, "<'static>"),
+                ty_static: product_rust_ty(info, "<'static>", "super"),
                 fields: build_freeze_fields(
                     &rec_fields,
                     infos,
@@ -931,14 +948,14 @@ fn build_schema_tables(
     for d in &mod_node.dfns {
         let info = &infos[&d.name];
         if info.kind == FlatInfoKind::Product {
-            let owner = product_rust_ty(info, "<'static>");
+            let owner = product_rust_ty(info, "<'static>", "super");
             let rf = info.record_fields(None);
             let range = push_fields(&owner, &rf, &mut pool, &mut schema_fields)?;
             product_field_range.insert(info.name.clone(), range);
         } else if info.kind == FlatInfoKind::CompoundSum {
             for (tag, c) in info.constructors.iter().enumerate() {
                 if info.ctor_has_record(c) {
-                    let owner = payload_rust_ty(info, c, infos, "<'static>");
+                    let owner = payload_rust_ty(info, c, infos, "<'static>", "super");
                     let rf = info.record_fields(Some(c));
                     let range = push_fields(&owner, &rf, &mut pool, &mut schema_fields)?;
                     ctor_field_range.insert((info.name.clone(), tag), range);
@@ -972,7 +989,7 @@ fn build_schema_tables(
                 if info.kind == FlatInfoKind::CompoundSum && info.ctor_has_record(c) {
                     format!(
                         "std::mem::size_of::<{}>() as u16",
-                        payload_rust_ty(info, c, infos, "<'static>")
+                        payload_rust_ty(info, c, infos, "<'static>", "super")
                     )
                 } else {
                     "dbt_asdl::NONE_U16".to_string()
@@ -1022,7 +1039,7 @@ fn build_schema_tables(
                 FlatInfoKind::Product | FlatInfoKind::CompoundSum => "Node",
             };
             let (record_size_expr, record_align_expr) = if info.kind == FlatInfoKind::Product {
-                let ty = product_rust_ty(info, "<'static>");
+                let ty = product_rust_ty(info, "<'static>", "super");
                 (
                     format!("std::mem::size_of::<{ty}>() as u16"),
                     format!("std::mem::align_of::<{ty}>() as u8"),
