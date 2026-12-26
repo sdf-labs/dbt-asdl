@@ -23,6 +23,9 @@ name = "no_shared"
 [[test]]
 name = "self_ref"
 
+[[test]]
+name = "flat_v3"
+
 [features]
 default = ["loader"]
 loader = ["dep:libloading"]

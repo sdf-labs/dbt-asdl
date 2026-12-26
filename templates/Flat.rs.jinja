@@ -2,41 +2,18 @@
 
 use dbt_asdl::*;
 
-/// ABI version of the `@stable` region from the asdl specification.
+/// ABI version of the `@stable` region from the ASDL specification.
 pub const ABI_VERSION: u32 = {{ abi_version }};
 
-/// FNV-1a/64 of the asdl source bytes this build was generated from.
-/// Library-side: the host reads the hash from the descriptor.
-#[cfg(feature = "builder")]
+/// FNV-1a/64 of the ASDL source bytes this build was generated from.
 pub const SCHEMA_HASH: u64 = {{ schema_hash | hex64 }};
+{% if tag_enums %}
 
-// A typed node reference per product and compound sum: a
-// repr(transparent) u32 index into the type's node section. NONE is
-// the None of an optional reference; check with is_none().
-{% for ty in ref_types %}
-
-/// A reference to a `{{ ty.name }}` node.
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct {{ ty.rust_name }}Ref(pub u32);
-
-impl {{ ty.rust_name }}Ref {
-    /// The None of an optional reference.
-    pub const NONE: Self = {{ ty.rust_name }}Ref(NONE_U32);
-
-    /// Whether this is the None sentinel.
-    pub fn is_none(self) -> bool {
-        self.0 == NONE_U32
-    }
-}
-{% endfor %}
-
-// The constructor tag of every compound sum: the index within the
-// sum, in sql.asdl declaration order. Append new constructors at the
-// end; a reorder is a schema break.
+// Constructor tag of every compound sum in declaration order.
+// Append new constructors at the end; a reorder is a schema break.
 {% for sum in tag_enums %}
 
-/// The constructor tag of a `{{ sum.name }}` node.
+/// Constructor tag of a `{{ sum.name }}` node.
 #[repr(u16)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum {{ sum.rust_name }}Tag {
@@ -46,8 +23,7 @@ pub enum {{ sum.rust_name }}Tag {
 }
 
 impl {{ sum.rust_name }}Tag {
-    /// The tag's constructor, or None for a value this schema
-    /// does not know (a skewed library's later addition).
+    /// Converts a raw `u16` tag into a variant, or `None` if unknown.
     pub fn from_u16(v: u16) -> Option<Self> {
         Some(match v {
             {% for ctor in sum.ctors %}
@@ -58,238 +34,151 @@ impl {{ sum.rust_name }}Tag {
     }
 }
 {% endfor %}
+{% endif %}
+{% if arena_roots %}
 
-// The record types: one #[repr(C)] struct per product and per
-// payload-carrying constructor. Field order is attributes first,
-// then declaration order. For @stable types, this layout is
-// the public ABI contract and guaranteed by the load handshake,
-// and thus can be directly projected over the flat buffers.
-{% for rec in records %}
+// ------------------------------------------------------------------
+// ArenaRoot implementations for O(1) FlatTree export and exact cast
+// ------------------------------------------------------------------
+{% for root in arena_roots %}
+
+{% if root.shared %}
+unsafe impl ArenaRoot for crate::shared::{{ root.rust_name }} {
+    type Ref<'a> = &'a crate::shared::{{ root.rust_name }};
+    const TYPE_INDEX: u16 = ty::{{ root.upper_name }};
+    const SCHEMA: &'static FlatSchema = &SCHEMA;
+
+    #[inline]
+    fn ref_to_ptr(r: Self::Ref<'_>) -> *const u8 {
+        std::ptr::from_ref(r).cast::<u8>()
+    }
+
+    #[inline]
+    unsafe fn ptr_to_ref<'t>(ptr: *const u8) -> Self::Ref<'t> {
+        unsafe { &*ptr.cast::<crate::shared::{{ root.rust_name }}>() }
+    }
+}
+{% else %}
+unsafe impl ArenaRoot for crate::arena::{{ root.rust_name }}<'_> {
+    type Ref<'a> = crate::arena::{{ root.rust_name }}Ref<'a>;
+    const TYPE_INDEX: u16 = ty::{{ root.upper_name }};
+    const SCHEMA: &'static FlatSchema = &SCHEMA;
+
+    #[inline]
+    fn ref_to_ptr(r: Self::Ref<'_>) -> *const u8 {
+        std::ptr::from_ref(r).cast::<u8>()
+    }
+
+    #[inline]
+    unsafe fn ptr_to_ref<'t>(ptr: *const u8) -> Self::Ref<'t> {
+        unsafe { &*ptr.cast::<crate::arena::{{ root.rust_name }}<'t>>() }
+    }
+}
+{% endif %}
+{% endfor %}
+{% endif %}
+{% if has_stable %}
+{% if stable_records %}
+
+// ------------------------------------------------------------------
+// Safe @stable projection records (pointer edges use PortRef)
+// ------------------------------------------------------------------
+{% for rec in stable_records %}
 
 {% if rec.kind == "product" %}
-{% if rec.stable %}
-/// The `{{ rec.name }}` record (@stable: shape guaranteed by
-/// the `abi_version` load handshake).
-{% else %}
-/// The `{{ rec.name }}` record.
-{% endif %}
+/// Safe `@stable` projection for `{{ rec.name }}`.
 #[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct {{ rec.rust_name }} {
+#[derive({{ rec.derives | join(", ") }})]
+pub struct {{ rec.rust_name }}<'t> {
     {% for f in rec.fields %}
     pub {{ f.rust_name }}: {{ f.ty }},
     {% endfor %}
 }
+
+const _: () = {
+    assert!(
+        std::mem::size_of::<{{ rec.rust_name }}<'static>>()
+            == std::mem::size_of::<{{ rec.arena_ty_static }}>()
+    );
+    assert!(
+        std::mem::align_of::<{{ rec.rust_name }}<'static>>()
+            == std::mem::align_of::<{{ rec.arena_ty_static }}>()
+    );
+    {% for f in rec.fields %}
+    assert!(
+        std::mem::offset_of!({{ rec.rust_name }}<'static>, {{ f.rust_name }})
+            == std::mem::offset_of!({{ rec.arena_ty_static }}, {{ f.rust_name }})
+    );
+    {% endfor %}
+};
 {% elif rec.kind == "compound_sum" %}
-/// The `{{ rec.name }}` payload records: one struct per
-/// constructor, attributes first.
-{% if rec.stable %}
-///
-/// @stable: shape guaranteed by the `abi_version` load
-/// handshake.
-{% endif %}
+/// Safe `@stable` payload projections for `{{ rec.name }}`.
 pub mod {{ rec.name }} {
+    #[allow(unused_imports)]
     use super::*;
     {% for ctor in rec.ctors %}
 
-    /// `{{ rec.rust_name }}::{{ ctor.rust_name }}`.
+    /// Safe `@stable` projection for `{{ rec.rust_name }}::{{ ctor.rust_name }}`.
     #[repr(C)]
-    #[derive(Clone, Copy, Debug)]
-    pub struct {{ ctor.rust_name }} {
+    #[derive({{ ctor.derives | join(", ") }})]
+    pub struct {{ ctor.rust_name }}<'t> {
         {% for f in ctor.fields %}
         pub {{ f.rust_name }}: {{ f.ty }},
         {% endfor %}
     }
+
+    const _: () = {
+        assert!(
+            std::mem::size_of::<{{ ctor.rust_name }}<'static>>()
+                == std::mem::size_of::<{{ ctor.arena_ty_static }}>()
+        );
+        assert!(
+            std::mem::align_of::<{{ ctor.rust_name }}<'static>>()
+                == std::mem::align_of::<{{ ctor.arena_ty_static }}>()
+        );
+        {% for f in ctor.fields %}
+        assert!(
+            std::mem::offset_of!({{ ctor.rust_name }}<'static>, {{ f.rust_name }})
+                == std::mem::offset_of!({{ ctor.arena_ty_static }}, {{ f.rust_name }})
+        );
+        {% endfor %}
+    };
     {% endfor %}
 }
 {% endif %}
 {% endfor %}
-
-// ------------------------------------------------------------------
-// The library-side builder: the freeze buffer the converter writes
-// into. Hosts never build trees, so all of it is behind `convert`.
-// ------------------------------------------------------------------
-
-#[cfg(feature = "builder")]
-/// The flat tree under construction: one growable buffer per section.
-/// Indices need no fixups on growth, so nodes can be pushed in any
-/// order (children first is the natural order for lowerings). `finish`
-/// freezes the buffers into a `FlatTree` for the host.
-pub struct TreeBuilder {
-    {% for sec in sections %}
-    {{ sec.name }}: Vec<{{ sec.elem }}>,
-    {% endfor %}
-    root_type: u16,
-    root_index: u32,
-}
-
-#[cfg(feature = "builder")]
-impl TreeBuilder {
-    /// An empty tree under construction.
-    pub fn new() -> Self {
-        TreeBuilder {
-            {% for sec in sections %}
-            {{ sec.name }}: Vec::new(),
-            {% endfor %}
-            root_type: NONE_U16,
-            root_index: NONE_U32,
-        }
-    }
-
-    /// A string into the tree's UTF-8 blob.
-    pub fn push_str(&mut self, s: &str) -> FlatStr {
-        let off = self.strings.len() as u32;
-        self.strings.extend_from_slice(s.as_bytes());
-        FlatStr { off, len: s.len() as u32 }
-    }
-    {% for push in builder_pushes %}
-
-    {% if push.kind == "product" %}
-    /// Push a `{{ push.name }}` node.
-    pub fn push_{{ push.name }}(&mut self, r: {{ push.rust_name }}) -> {{ push.rust_name }}Ref {
-        let i = self.{{ push.name }}_nodes.len() as u32;
-        self.{{ push.name }}_nodes.push(r);
-        self.root_type = ty::{{ push.upper_name }};
-        self.root_index = i;
-        {{ push.rust_name }}Ref(i)
-    }
-    {% elif push.kind == "sum_record" %}
-    /// Push a `{{ push.ctor_rust }}` node of `{{ push.sum_name }}`.
-    pub fn push_{{ push.sum_name }}_{{ push.ctor_snake }}(&mut self, r: {{ push.sum_name }}::{{ push.ctor_rust }}) -> {{ push.sum_rust }}Ref {
-        let payload = self.{{ push.sum_name }}_{{ push.ctor_snake }}.len() as u32;
-        self.{{ push.sum_name }}_{{ push.ctor_snake }}.push(r);
-        let idx = pack_sum_ref({{ push.sum_rust }}Tag::{{ push.ctor_rust }} as u16, payload);
-        self.root_type = ty::{{ push.sum_upper }};
-        self.root_index = idx;
-        {{ push.sum_rust }}Ref(idx)
-    }
-    {% elif push.kind == "sum_bare" %}
-    /// Push a bare `{{ push.ctor_rust }}` node of `{{ push.sum_name }}`.
-    pub fn push_{{ push.sum_name }}_{{ push.ctor_snake }}(&mut self) -> {{ push.sum_rust }}Ref {
-        let idx = pack_sum_ref({{ push.sum_rust }}Tag::{{ push.ctor_rust }} as u16, 0);
-        self.root_type = ty::{{ push.sum_upper }};
-        self.root_index = idx;
-        {{ push.sum_rust }}Ref(idx)
-    }
-    {% endif %}
-    {% endfor %}
-    {% for pool in seq_pools %}
-
-    /// A sequence of `{{ pool.ty_name }}` into the pool.
-    pub fn push_{{ pool.ty_name }}_seq(&mut self, items: &[{{ pool.elem }}]) -> FlatSeq {
-        let off = self.{{ pool.ty_name }}_seq.len() as u32;
-        self.{{ pool.ty_name }}_seq.extend_from_slice(items);
-        FlatSeq { off, len: items.len() as u32 }
-    }
-    {% endfor %}
-
-    /// Freezes the buffers into a host-ready `FlatTree` with the last pushed
-    /// node as the root. The buffers are boxed in place and the header points
-    /// at them. `release` (called by the host, or by `Drop` on `Tree`) frees
-    /// everything.
-    pub fn finish(self) -> *mut FlatTree {
-        let mut sections: Vec<FlatSection> = Vec::new();
-        {% raw %}
-        macro_rules! sec {
-            ($v:expr, $elem:ty) => {{
-                let b = $v.into_boxed_slice();
-                let len = b.len() as u32;
-                let ptr = Box::into_raw(b) as *mut u8;
-                sections.push(FlatSection {
-                    ptr,
-                    len,
-                    stride: std::mem::size_of::<$elem>() as u32,
-                });
-            }};
-        }
-        {% endraw %}
-        {% for sec in sections %}
-        sec!(self.{{ sec.name }}, {{ sec.elem }});
-        {% endfor %}
-        let sections = Box::into_raw(sections.into_boxed_slice());
-        let tree = Box::new(FlatTree {
-            section_count: {{ sections | length }},
-            root_type: self.root_type,
-            root_index: self.root_index,
-            schema: &SCHEMA,
-            sections: sections as *mut FlatSection,
-            release,
-        });
-        Box::into_raw(tree)
-    }
-}
-
-#[cfg(feature = "builder")]
-impl Default for TreeBuilder {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// The tree destructor named by the header: frees the sections (each a
-/// boxed slice of plain data) and the header itself.
-#[cfg(feature = "builder")]
-unsafe extern "C" fn release(tree: *mut FlatTree) {
-    unsafe {
-        let tree = Box::from_raw(tree);
-        let sections = Box::from_raw(std::ptr::slice_from_raw_parts_mut(
-            tree.sections,
-            tree.section_count as usize,
-        ));
-        for (i, s) in sections.iter().enumerate() {
-            let ptr = s.ptr;
-            let len = s.len as usize;
-            match i {
-                {% for sec in sections %}
-                {{ loop.index0 }} => {
-                    drop(Box::from_raw(
-                        std::ptr::slice_from_raw_parts_mut({{ sec.cast_ptr }}, len),
-                    ));
-                }
-                {% endfor %}
-                _ => unreachable!("section_count is fixed by this build"),
-            }
-        }
-    }
-}
-{% if has_stable %}
+{% endif %}
 
 // ------------------------------------------------------------------
 // The @stable typed projections
 // ------------------------------------------------------------------
 {% for s in stable_sums %}
 
-/// A @stable `{{ s.name }}` node: the typed projection over the
-/// frozen layout.
+/// Typed `@stable` projection for a `{{ s.name }}` node.
 #[derive(Clone, Copy)]
 pub struct Stable{{ s.rust_name }}<'t> {
     node: Node<'t>,
 }
 
 impl<'t> Stable{{ s.rust_name }}<'t> {
-    /// The generic cursor, for ports and introspection.
+    /// Returns the generic [`Node`] cursor for ports and introspection.
     pub fn node(self) -> Node<'t> {
         self.node
     }
 
-    /// The constructor tag.
+    /// Returns the constructor tag, or `None` if unknown to this schema.
     pub fn tag(self) -> Option<{{ s.rust_name }}Tag> {
-        let tree = self.node.tree();
-        let ty = tree.type_by_name("{{ s.name }}")?;
-        {{ s.rust_name }}Tag::from_u16(tree.sum_tag(ty, self.node.index())?)
+        {{ s.rust_name }}Tag::from_u16(self.node.sum_tag()?)
     }
     {% for ctor in s.ctors %}
 
-    /// The payload as `{{ ctor.rust_name }}`, when that is the constructor.
-    pub fn as_{{ ctor.snake_name }}(self) -> Option<&'t {{ s.name }}::{{ ctor.rust_name }}> {
-        let tree = self.node.tree();
-        let ty = tree.type_by_name("{{ s.name }}")?;
-        let (ptr, stride) =
-            tree.payload_ptr(ty, self.node.index(), {{ s.rust_name }}Tag::{{ ctor.rust_name }} as u16)?;
-        if stride != std::mem::size_of::<{{ s.name }}::{{ ctor.rust_name }}>() {
+    /// Returns the `{{ ctor.rust_name }}` payload when that is the active variant.
+    pub fn as_{{ ctor.snake_name }}(self) -> Option<&'t {{ ctor.proj_ty }}> {
+        let (ptr, size) = self.node.payload_ptr({{ s.rust_name }}Tag::{{ ctor.rust_name }} as u16)?;
+        if size != std::mem::size_of::<{{ ctor.proj_ty_static }}>() {
             return None;
         }
-        Some(unsafe { &*(ptr as *const {{ s.name }}::{{ ctor.rust_name }}) })
+        Some(unsafe { &*ptr.cast::<{{ ctor.proj_ty }}>() })
     }
     {% endfor %}
 }
@@ -303,14 +192,10 @@ pub trait StableNodeExt<'t>: Copy {
 
     {% endif %}
     {% if p.kind == "product" %}
-    /// This node as the @stable `{{ p.name }}` record, when it IS
-    /// a `{{ p.name }}`. The record shape is guaranteed by the
-    /// load-time `abi_version` handshake.
-    fn as_{{ p.name }}(self) -> Option<&'t {{ p.rust_name }}>;
+    /// Projects this node to the `@stable` `{{ p.name }}` record.
+    fn as_{{ p.name }}(self) -> Option<&'t {{ p.proj_ty }}>;
     {% elif p.kind == "compound_sum" %}
-    /// This node as a @stable `{{ p.name }}`, when it IS one.
-    /// The record shape is guaranteed by the load-time
-    /// `abi_version` handshake.
+    /// Projects this node to a `@stable` `{{ p.name }}` view.
     fn as_{{ p.name }}(self) -> Option<Stable{{ p.rust_name }}<'t>>;
     {% endif %}
     {% endfor %}
@@ -322,22 +207,19 @@ impl<'t> StableNodeExt<'t> for Node<'t> {
 
     {% endif %}
     {% if p.kind == "product" %}
-    fn as_{{ p.name }}(self) -> Option<&'t {{ p.rust_name }}> {
-        let tree = self.tree();
-        let ty = tree.type_by_name("{{ p.name }}")?;
-        if ty != self.type_index() {
+    fn as_{{ p.name }}(self) -> Option<&'t {{ p.proj_ty }}> {
+        if self.tree().type_by_name("{{ p.name }}") != Some(self.type_index()) {
             return None;
         }
-        let (ptr, stride) = tree.product_ptr(ty, self.index())?;
-        if stride != std::mem::size_of::<{{ p.rust_name }}>() {
+        let (ptr, size) = self.product_ptr()?;
+        if size != std::mem::size_of::<{{ p.proj_ty_static }}>() {
             return None;
         }
-        Some(unsafe { &*(ptr as *const {{ p.rust_name }}) })
+        Some(unsafe { &*ptr.cast::<{{ p.proj_ty }}>() })
     }
     {% elif p.kind == "compound_sum" %}
     fn as_{{ p.name }}(self) -> Option<Stable{{ p.rust_name }}<'t>> {
-        let tree = self.tree();
-        if tree.type_by_name("{{ p.name }}") != Some(self.type_index()) {
+        if self.tree().type_by_name("{{ p.name }}") != Some(self.type_index()) {
             return None;
         }
         Some(Stable{{ p.rust_name }} { node: self })
@@ -351,11 +233,10 @@ impl<'t> StableNodeExt<'t> for Node<'t> {
 // The @stable freeze dump
 // ------------------------------------------------------------------
 
-/// A canonical text dump of the `@stable` region's layout: record
-/// sizes/alignments, field offsets and types, and variant
-/// discriminants. `tests/freeze.rs` byte-compares it against the
-/// checked-in snapshot `sql-abi/stable_layout.txt`; regenerating a
-/// changed layout requires an `ABI_VERSION` bump.
+/// Returns a canonical text dump of the `@stable` layout region.
+///
+/// The dump includes `@stable` types, transitively embedded inline plain products,
+/// and referenced simple sums. Any change to this output requires an `ABI_VERSION` bump.
 pub fn freeze_stable_layout() -> String {
     let mut out = String::new();
     use std::fmt::Write as _;
@@ -364,24 +245,32 @@ pub fn freeze_stable_layout() -> String {
     writeln!(out).unwrap();
     {% if item.kind == "product" %}
     writeln!(out, "type {{ item.name }}: product size {} align {}",
-        std::mem::size_of::<{{ item.rust_name }}>(), std::mem::align_of::<{{ item.rust_name }}>()).unwrap();
+        std::mem::size_of::<{{ item.ty_static }}>(), std::mem::align_of::<{{ item.ty_static }}>()).unwrap();
     {% for f in item.fields %}
-    writeln!(out, "    {{ f.name }}: {{ f.label }} @{}", std::mem::offset_of!({{ item.rust_name }}, {{ f.rust_name }})).unwrap();
+    writeln!(out, "    {{ f.name }}: {{ f.label }} @{}", std::mem::offset_of!({{ item.ty_static }}, {{ f.rust_name }})).unwrap();
     {% endfor %}
     {% elif item.kind == "compound_sum" %}
     writeln!(out, "type {{ item.name }}: sum").unwrap();
     {% for ctor in item.ctors %}
     {% if ctor.has_record %}
     writeln!(out, "    variant {{ loop.index0 }}: {{ ctor.rust_name }} size {} align {}",
-        std::mem::size_of::<{{ item.name }}::{{ ctor.rust_name }}>(), std::mem::align_of::<{{ item.name }}::{{ ctor.rust_name }}>()).unwrap();
+        std::mem::size_of::<{{ ctor.ty_static }}>(), std::mem::align_of::<{{ ctor.ty_static }}>()).unwrap();
     {% for f in ctor.fields %}
-    writeln!(out, "        {{ f.name }}: {{ f.label }} @{}", std::mem::offset_of!({{ item.name }}::{{ ctor.rust_name }}, {{ f.rust_name }})).unwrap();
+    writeln!(out, "        {{ f.name }}: {{ f.label }} @{}", std::mem::offset_of!({{ ctor.ty_static }}, {{ f.rust_name }})).unwrap();
     {% endfor %}
     {% else %}
     writeln!(out, "    variant {{ loop.index0 }}: {{ ctor.rust_name }} (bare)").unwrap();
     {% endif %}
     {% endfor %}
     {% endif %}
+    {% endfor %}
+    {% for prod in referenced_inline_products %}
+    writeln!(out).unwrap();
+    writeln!(out, "type {{ prod.name }}: product (inline in a stable field) size {} align {}",
+        std::mem::size_of::<{{ prod.ty_static }}>(), std::mem::align_of::<{{ prod.ty_static }}>()).unwrap();
+    {% for f in prod.fields %}
+    writeln!(out, "    {{ f.name }}: {{ f.label }} @{}", std::mem::offset_of!({{ prod.ty_static }}, {{ f.rust_name }})).unwrap();
+    {% endfor %}
     {% endfor %}
     {% for ss in referenced_simple_sums %}
     writeln!(out).unwrap();
@@ -395,15 +284,11 @@ pub fn freeze_stable_layout() -> String {
 {% endif %}
 
 // ------------------------------------------------------------------
-// The schema statics: the schema-as-data the host's introspection
-// reads through the tree header. Identity is by name; indices are
-// this build's own. Library-side: behind `builder` like TreeBuilder.
+// Schema descriptor statics
 // ------------------------------------------------------------------
 
-#[cfg(feature = "builder")]
 static SCHEMA_STRINGS: &[u8] = {{ schema_strings | schema_bytes }};
 
-#[cfg(feature = "builder")]
 static FIELDS: &[FlatFieldInfo] = &[
     {% for row in schema_fields %}
     FlatFieldInfo {
@@ -415,29 +300,27 @@ static FIELDS: &[FlatFieldInfo] = &[
     {% endfor %}
 ];
 
-#[cfg(feature = "builder")]
 static CTORS: &[FlatCtorInfo] = &[
     {% for row in schema_ctors %}
     FlatCtorInfo {
         name: FlatName { off: {{ row.name_off }}, len: {{ row.name_len }} },
         tag: {{ row.tag }},
         type_index: {{ row.type_index }},
-        payload_section: {{ row.payload_section | opt_u16 }},
+        payload_size: {{ row.payload_size_expr }},
         field_off: {{ row.field_off }},
         field_count: {{ row.field_count }},
     },
     {% endfor %}
 ];
 
-#[cfg(feature = "builder")]
 static TYPES: &[FlatTypeInfo] = &[
     {% for row in schema_types %}
     FlatTypeInfo {
         name: FlatName { off: {{ row.name_off }}, len: {{ row.name_len }} },
         kind: FlatTypeKind::{{ row.kind }} as u8,
         enc: FlatEnc::{{ row.enc }} as u8,
-        node_section: {{ row.node_section | opt_u16 }},
-        seq_section: {{ row.seq_section | opt_u16 }},
+        record_size: {{ row.record_size_expr }},
+        record_align: {{ row.record_align_expr }},
         ctor_off: {{ row.ctor_off }},
         ctor_count: {{ row.ctor_count }},
         field_off: {{ row.field_off }},
@@ -446,8 +329,7 @@ static TYPES: &[FlatTypeInfo] = &[
     {% endfor %}
 ];
 
-/// The schema of the sql.asdl this build was generated from.
-#[cfg(feature = "builder")]
+/// Static schema descriptor for this build.
 pub static SCHEMA: FlatSchema = FlatSchema {
     runtime_abi_version: RUNTIME_ABI_VERSION,
     abi_version: ABI_VERSION,
@@ -462,10 +344,7 @@ pub static SCHEMA: FlatSchema = FlatSchema {
     fields: FIELDS.as_ptr(),
 };
 
-/// The type indices of this build's schema: host code resolves types
-/// by name through the descriptor; these constants serve the library's
-/// own builder and tests.
-#[cfg(feature = "builder")]
+/// Type indices of this build's schema.
 pub mod ty {
     {% for tc in type_constants %}
     pub const {{ tc.upper_name }}: u16 = {{ tc.index }};

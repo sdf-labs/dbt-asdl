@@ -12,7 +12,6 @@ const OWNED_RS_TEMPLATE: &str = include_str!("../../templates/Owned.rs.jinja");
 const VIEWS_RS_TEMPLATE: &str = include_str!("../../templates/Views.rs.jinja");
 const SEXPR_RS_TEMPLATE: &str = include_str!("../../templates/Sexpr.rs.jinja");
 const FLAT_RS_TEMPLATE: &str = include_str!("../../templates/Flat.rs.jinja");
-const CONVERT_RS_TEMPLATE: &str = include_str!("../../templates/Convert.rs.jinja");
 const FLAT_HPP_TEMPLATE: &str = include_str!("../../templates/Flat.hpp.jinja");
 
 #[derive(Clone, Copy, Debug)]
@@ -23,19 +22,17 @@ pub(crate) enum TemplateKind {
     ViewsRs,
     SexprRs,
     FlatRs,
-    ConvertRs,
     FlatHpp,
 }
 
 impl TemplateKind {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 7] = [
         Self::SharedRs,
         Self::ArenaRs,
         Self::OwnedRs,
         Self::ViewsRs,
         Self::SexprRs,
         Self::FlatRs,
-        Self::ConvertRs,
         Self::FlatHpp,
     ];
 
@@ -47,7 +44,6 @@ impl TemplateKind {
             Self::ViewsRs => "Views.rs.jinja",
             Self::SexprRs => "Sexpr.rs.jinja",
             Self::FlatRs => "Flat.rs.jinja",
-            Self::ConvertRs => "Convert.rs.jinja",
             Self::FlatHpp => "Flat.hpp.jinja",
         }
     }
@@ -60,7 +56,6 @@ impl TemplateKind {
             Self::ViewsRs => VIEWS_RS_TEMPLATE,
             Self::SexprRs => SEXPR_RS_TEMPLATE,
             Self::FlatRs => FLAT_RS_TEMPLATE,
-            Self::ConvertRs => CONVERT_RS_TEMPLATE,
             Self::FlatHpp => FLAT_HPP_TEMPLATE,
         }
     }

@@ -270,21 +270,19 @@ module Edge {
         std::fs::write(&spec_path, MINI_SQL_ASDL).unwrap();
 
         let paths = generate_flat(&spec_path, tmp_dir.join("gen_flat.rs")).unwrap();
-        assert_eq!(paths.len(), 2);
+        assert_eq!(paths, vec![tmp_dir.join("gen_flat.rs")]);
 
         let cpp_paths =
             crate::codegen::cpp::generate_flat(&spec_path, tmp_dir.join("gen_flat.hpp")).unwrap();
         assert_eq!(cpp_paths, vec![tmp_dir.join("gen_flat.hpp")]);
 
         let flat = std::fs::read_to_string(tmp_dir.join("gen_flat.rs")).unwrap();
-        let convert = std::fs::read_to_string(tmp_dir.join("gen_convert.rs")).unwrap();
         let cpp_flat = std::fs::read_to_string(tmp_dir.join("gen_flat.hpp")).unwrap();
 
         let _ = std::fs::remove_dir_all(&tmp_dir);
 
         assert!(!flat.contains("Sql"), "the flat target must not mention Sql");
         insta::assert_snapshot!("mini_sql_flat", flat);
-        insta::assert_snapshot!("mini_sql_convert", convert);
         insta::assert_snapshot!("mini_sql_cpp_flat", cpp_flat);
     }
 
@@ -296,45 +294,21 @@ module Edge {
         .unwrap();
         let flat = generate_flat_from_module(&scalar_and_simple_sum_seq, "m.asdl", fnv1a64(b""))
             .expect("scalar and simple-sum sequences are supported");
-        assert!(
-            flat.flat
-                .contains("pub fn push_byte_seq(&mut self, items: &[u8]) -> FlatSeq")
-        );
-        assert!(
-            flat.flat
-                .contains("pub fn push_int_seq(&mut self, items: &[i32]) -> FlatSeq")
-        );
-        assert!(
-            flat.flat
-                .contains("pub fn push_long_seq(&mut self, items: &[i64]) -> FlatSeq")
-        );
-        assert!(
-            flat.flat
-                .contains("pub fn push_bool_seq(&mut self, items: &[u8]) -> FlatSeq")
-        );
-        assert!(
-            flat.flat
-                .contains("pub fn push_op_seq(&mut self, items: &[u8]) -> FlatSeq")
-        );
-        assert!(flat.flat.contains("ops: FlatSeq<op(u8)>"));
-        assert!(flat.convert.contains("b.push_byte_seq(r.bs())"));
-        assert!(flat.convert.contains("b.push_int_seq(r.is())"));
-        assert!(flat.convert.contains("b.push_long_seq(r.ls())"));
-        assert!(flat.convert.contains("b.push_bool_seq(&items)"));
-        assert!(flat.convert.contains("b.push_op_seq(&items)"));
+        assert!(flat.contains("ops: ArenaList<op(u8)>"));
+        assert!(flat.contains("unsafe impl ArenaRoot for crate::arena::P<'_>"));
+        assert!(flat.contains("unsafe impl ArenaRoot for crate::arena::File<'_>"));
+        assert!(flat.contains("enc: FlatEnc::InlineNode as u8,"));
+        assert!(flat.contains("enc: FlatEnc::Seq as u8,"));
 
         let without_file = parse_str("module M { p = (int x) }").unwrap();
         let flat_no_file = generate_flat_from_module(&without_file, "m.asdl", fnv1a64(b""))
             .expect("flat layout does not require a 'file' root type");
-        assert!(
-            flat_no_file
-                .flat
-                .contains("pub fn push_p(&mut self, r: P) -> PRef")
-        );
-        assert!(
-            flat_no_file
-                .convert
-                .contains("pub fn lower_p(b: &mut TreeBuilder, r: ast::P) -> PRef")
+        assert!(flat_no_file.contains("unsafe impl ArenaRoot for crate::shared::P"));
+
+        let empty_prod = parse_str("module M { empty = () }").unwrap();
+        assert_eq!(
+            generate_flat_from_module(&empty_prod, "m.asdl", fnv1a64(b"")).unwrap_err(),
+            CodegenError("empty: product must have at least one field or attribute".to_string())
         );
     }
 
@@ -428,15 +402,9 @@ module Edge {
 
         let flat =
             generate_flat_from_module(&module, "m.asdl", fnv1a64(b"")).expect("flat codegen");
-        assert!(
-            flat.flat
-                .contains("pub fn push_expr_empty(&mut self) -> ExprRef")
-        );
-        assert!(flat.flat.contains("variant 1: Empty (bare)"));
-        assert!(
-            flat.convert
-                .contains("ast::ExprView::Empty => b.push_expr_empty(),")
-        );
+        assert!(flat.contains("payload_size: NONE_U16,"));
+        assert!(flat.contains("variant 1: Empty (bare)"));
+        assert!(flat.contains("unsafe impl ArenaRoot for crate::arena::Expr<'_>"));
 
         let cpp =
             generate_cpp_flat_from_module(&module, "m.asdl", fnv1a64(b"")).expect("cpp codegen");

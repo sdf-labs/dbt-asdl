@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::asdl::{self, BUILTIN_TYPES, Constructor, Field, Module, Type, TypeKind};
-use crate::rust::{CodegenError, camel, uncamel};
+use crate::rust::{CodegenError, camel};
 
 pub(crate) fn fnv1a64(data: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -12,12 +12,6 @@ pub(crate) fn fnv1a64(data: &[u8]) -> u64 {
         h = h.wrapping_mul(0x0000_0100_0000_01b3);
     }
     h
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct GeneratedFlat {
-    pub(crate) flat: String,
-    pub(crate) convert: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,10 +31,11 @@ pub(crate) struct FlatTypeInfo {
     pub(crate) fields: Vec<Field>,
     pub(crate) constructors: Vec<Constructor>,
     pub(crate) type_index: Option<usize>,
-    pub(crate) node_section: Option<usize>,
-    pub(crate) seq_section: Option<usize>,
     pub(crate) ctor_off: Option<usize>,
+    pub(crate) plain: bool,
+    pub(crate) copyable: bool,
     pub(crate) shared: bool,
+    pub(crate) arena: bool,
 }
 
 impl FlatTypeInfo {
@@ -59,10 +54,11 @@ impl FlatTypeInfo {
                 fields: prod.fields.clone(),
                 constructors: Vec::new(),
                 type_index: None,
-                node_section: None,
-                seq_section: None,
                 ctor_off: None,
+                plain: false,
+                copyable: false,
                 shared: false,
+                arena: false,
             },
             TypeKind::Sum(sum) => {
                 let fieldless = sum.types.iter().all(|c| c.fields.is_empty());
@@ -80,13 +76,18 @@ impl FlatTypeInfo {
                     fields: Vec::new(),
                     constructors: sum.types.clone(),
                     type_index: None,
-                    node_section: None,
-                    seq_section: None,
                     ctor_off: None,
+                    plain: false,
+                    copyable: false,
                     shared: false,
+                    arena: false,
                 }
             }
         }
+    }
+
+    pub(crate) fn compound(&self) -> bool {
+        self.kind != FlatInfoKind::SimpleSum && !self.plain
     }
 
     pub(crate) fn ctor_has_record(&self, ctor: &Constructor) -> bool {
@@ -101,6 +102,24 @@ impl FlatTypeInfo {
         }
         out
     }
+
+    pub(crate) fn payload_has_lifetime(
+        &self,
+        ctor: &Constructor,
+        infos: &HashMap<String, FlatTypeInfo>,
+    ) -> bool {
+        self.attributes.iter().chain(ctor.fields.iter()).any(|f| {
+            f.seq
+                || is_string_builtin(&f.ty)
+                || infos.get(&f.ty).is_some_and(|info| {
+                    info.compound() || info.arena || (f.opt && info.kind == FlatInfoKind::Product)
+                })
+        })
+    }
+}
+
+fn is_string_builtin(ty: &str) -> bool {
+    ty == "string" || ty == "identifier"
 }
 
 fn all_fields(info: &FlatTypeInfo) -> Vec<Field> {
@@ -113,7 +132,7 @@ fn all_fields(info: &FlatTypeInfo) -> Vec<Field> {
     fields
 }
 
-fn compute_shared(order: &[String], infos: &mut HashMap<String, FlatTypeInfo>) {
+fn compute_value_semantics(order: &[String], infos: &mut HashMap<String, FlatTypeInfo>) {
     fn is_plain(
         name: &str,
         infos: &HashMap<String, FlatTypeInfo>,
@@ -143,6 +162,34 @@ fn compute_shared(order: &[String], infos: &mut HashMap<String, FlatTypeInfo>) {
         ok
     }
 
+    fn is_copyable(
+        name: &str,
+        infos: &HashMap<String, FlatTypeInfo>,
+        visiting: &mut HashSet<String>,
+    ) -> bool {
+        let Some(info) = infos.get(name) else {
+            return true;
+        };
+        if info.kind == FlatInfoKind::SimpleSum {
+            return true;
+        }
+        if info.kind != FlatInfoKind::Product || visiting.contains(name) {
+            return false;
+        }
+        visiting.insert(name.to_string());
+        let ok = all_fields(info).iter().all(|f| {
+            if f.seq {
+                return false;
+            }
+            if f.opt || BUILTIN_TYPES.contains(&f.ty.as_str()) {
+                return true;
+            }
+            is_copyable(&f.ty, infos, visiting)
+        });
+        visiting.remove(name);
+        ok
+    }
+
     fn is_shared(
         name: &str,
         infos: &HashMap<String, FlatTypeInfo>,
@@ -156,7 +203,7 @@ fn compute_shared(order: &[String], infos: &mut HashMap<String, FlatTypeInfo>) {
         }
         visiting.insert(name.to_string());
         let ok = all_fields(info).iter().all(|f| {
-            if f.seq || f.ty == "string" {
+            if f.seq || is_string_builtin(&f.ty) {
                 return false;
             }
             let Some(t) = infos.get(&f.ty) else {
@@ -165,35 +212,57 @@ fn compute_shared(order: &[String], infos: &mut HashMap<String, FlatTypeInfo>) {
             if t.kind == FlatInfoKind::SimpleSum {
                 return true;
             }
+            if f.opt {
+                return false;
+            }
             is_shared(&f.ty, infos, visiting)
         });
         visiting.remove(name);
         ok
     }
 
-    let mut shared_map = HashMap::new();
+    fn needs_arena(name: &str, infos: &HashMap<String, FlatTypeInfo>) -> bool {
+        let info = &infos[name];
+        if info.kind == FlatInfoKind::SimpleSum {
+            return false;
+        }
+        if info.kind == FlatInfoKind::CompoundSum {
+            return true;
+        }
+        for f in all_fields(info) {
+            if f.seq || is_string_builtin(&f.ty) {
+                return true;
+            }
+            if let Some(t) = infos.get(&f.ty)
+                && t.kind != FlatInfoKind::SimpleSum
+                && (f.opt || t.compound() || needs_arena(&f.ty, infos))
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     for name in order {
         if infos[name].kind == FlatInfoKind::Product {
-            let mut v1 = HashSet::new();
-            let mut v2 = HashSet::new();
-            let s = is_plain(name, infos, &mut v1) && is_shared(name, infos, &mut v2);
-            shared_map.insert(name.clone(), s);
+            let plain = is_plain(name, infos, &mut HashSet::new());
+            let copyable = plain && is_copyable(name, infos, &mut HashSet::new());
+            let shared = plain && is_shared(name, infos, &mut HashSet::new());
+            let info = infos.get_mut(name).unwrap();
+            info.plain = plain;
+            info.copyable = copyable;
+            info.shared = shared;
         }
     }
-    for (name, s) in shared_map {
-        if let Some(info) = infos.get_mut(&name) {
-            info.shared = s;
-        }
+    for name in order {
+        let arena = needs_arena(name, infos);
+        infos.get_mut(name).unwrap().arena = arena;
     }
 }
 
 pub(crate) struct FlatLayout {
     pub(crate) types: Vec<String>,
     pub(crate) type_index: HashMap<String, usize>,
-    pub(crate) sections: Vec<(String, String)>,
-    pub(crate) payload_section: HashMap<(String, usize), usize>,
-    pub(crate) seq_pools: Vec<(String, String, usize)>,
-    pub(crate) seq_pool_section: HashMap<String, usize>,
     pub(crate) infos: HashMap<String, FlatTypeInfo>,
 }
 
@@ -214,88 +283,6 @@ impl FlatLayout {
             }
         }
 
-        let mut seq_used = Vec::new();
-        for d in &mod_node.dfns {
-            for f in all_fields(&infos[&d.name]) {
-                if f.seq && !seq_used.contains(&f.ty) {
-                    seq_used.push(f.ty.clone());
-                }
-            }
-        }
-
-        let mut sections = vec![("strings".to_string(), "u8".to_string())];
-        let mut payload_section = HashMap::new();
-        let mut seq_pools = Vec::new();
-
-        for d in &mod_node.dfns {
-            let (kind, name, rust, constructors, has_records): (
-                FlatInfoKind,
-                String,
-                String,
-                Vec<Constructor>,
-                Vec<bool>,
-            ) = {
-                let info = &infos[&d.name];
-                let has_records = info
-                    .constructors
-                    .iter()
-                    .map(|c| info.ctor_has_record(c))
-                    .collect();
-                (
-                    info.kind,
-                    info.name.clone(),
-                    info.rust.clone(),
-                    info.constructors.clone(),
-                    has_records,
-                )
-            };
-
-            if kind == FlatInfoKind::Product {
-                let sec_idx = sections.len();
-                if let Some(info) = infos.get_mut(&d.name) {
-                    info.node_section = Some(sec_idx);
-                }
-                sections.push((format!("{name}_nodes"), rust));
-            }
-
-            if kind == FlatInfoKind::CompoundSum {
-                for (tag, c) in constructors.iter().enumerate() {
-                    if has_records[tag] {
-                        payload_section.insert((name.clone(), tag), sections.len());
-                        sections.push((
-                            format!("{name}_{}", uncamel(&c.name)),
-                            format!("{name}::{}", camel(&c.name)),
-                        ));
-                    }
-                }
-            }
-        }
-
-        for t in &types {
-            if !seq_used.contains(t) {
-                continue;
-            }
-            let elem = match t.as_str() {
-                "bool" | "byte" => "u8".to_string(),
-                "int" => "i32".to_string(),
-                "long" => "i64".to_string(),
-                "identifier" | "string" => "FlatStr".to_string(),
-                _ if infos[t].kind == FlatInfoKind::SimpleSum => "u8".to_string(),
-                _ => format!("{}Ref", infos[t].rust),
-            };
-            let idx = sections.len();
-            sections.push((format!("{t}_seq"), elem.clone()));
-            seq_pools.push((t.clone(), elem, idx));
-            if let Some(info) = infos.get_mut(t) {
-                info.seq_section = Some(idx);
-            }
-        }
-
-        let seq_pool_section: HashMap<String, usize> = seq_pools
-            .iter()
-            .map(|(t, _, idx)| (t.clone(), *idx))
-            .collect();
-
         let mut ctor_count = 0usize;
         for d in &mod_node.dfns {
             let info = infos.get_mut(&d.name).unwrap();
@@ -309,10 +296,6 @@ impl FlatLayout {
         Self {
             types,
             type_index,
-            sections,
-            payload_section,
-            seq_pools,
-            seq_pool_section,
             infos,
         }
     }
@@ -323,6 +306,12 @@ fn validate(mod_node: &Module, infos: &HashMap<String, FlatTypeInfo>) -> Result<
         let mut fields: Vec<&Field> = dfn.value.attributes().iter().collect();
         match &dfn.value {
             TypeKind::Product(prod) => {
+                if prod.fields.is_empty() && prod.attributes.is_empty() {
+                    return Err(CodegenError(format!(
+                        "{}: product must have at least one field or attribute",
+                        dfn.name
+                    )));
+                }
                 fields.extend(prod.fields.iter());
             }
             TypeKind::Sum(sum) => {
@@ -362,10 +351,12 @@ fn validate(mod_node: &Module, infos: &HashMap<String, FlatTypeInfo>) -> Result<
     for dfn in &mod_node.dfns {
         let info = &infos[&dfn.name];
         match info.kind {
-            FlatInfoKind::CompoundSum if info.constructors.len() > 0x100 => {
+            FlatInfoKind::CompoundSum if info.constructors.len() > u16::MAX as usize => {
                 return Err(CodegenError(format!(
-                    "{}: too many constructors for an 8-bit packed tag",
-                    info.name
+                    "{}: compound sum has {} constructors (maximum is {})",
+                    info.name,
+                    info.constructors.len(),
+                    u16::MAX
                 )));
             }
             FlatInfoKind::SimpleSum if info.constructors.len() > 0xFF => {
@@ -397,7 +388,7 @@ pub(crate) fn analyze_flat(
         .collect();
 
     validate(mod_node, &infos)?;
-    compute_shared(&order, &mut infos);
+    compute_value_semantics(&order, &mut infos);
     Ok(FlatLayout::build(mod_node, infos))
 }
 
@@ -405,29 +396,24 @@ pub(crate) fn generate_flat_from_module(
     mod_node: &Module,
     input_name: &str,
     schema_hash: u64,
-) -> Result<GeneratedFlat, CodegenError> {
+) -> Result<String, CodegenError> {
     let layout = analyze_flat(mod_node, input_name)?;
     crate::emission::render_rust_flat(mod_node, input_name, schema_hash, &layout)
 }
 
-/// Generates the flat `#[repr(C)]` Rust AST and arena-to-flat converter files from an ASDL file.
+/// Generates the flat C ABI metadata and `@stable` projection Rust file from an ASDL file.
 ///
-/// The generator reads the ASDL specification at `src` and writes two files
-/// into the parent directory of `dst`:
+/// The generator reads the ASDL specification at `src` and writes `dst` (for example,
+/// `gen_flat.rs`). The generated file emits `ABI_VERSION`, `SCHEMA_HASH`, `SCHEMA`,
+/// `ty::*`, [`ArenaRoot`](crate::ArenaRoot) implementations, compound sum `*Tag` enums,
+/// `@stable` safe projections, and `freeze_stable_layout()`.
 ///
-/// - `dst` (for example, `gen_flat.rs`): `#[repr(C)]` record structs, typed node
-///   reference newtypes, constructor tag enums, `TreeBuilder`, `@stable` typed
-///   projections, layout freeze dump, and schema descriptor tables.
-/// - `gen_convert.rs`: functions that convert an arena or owned AST (through the
-///   read-only view API) into the flat boundary representation.
-///
-/// This function returns the paths of the two generated files.
+/// This function returns the path of the generated file.
 ///
 /// # Errors
 ///
-/// If the generator cannot read `src` or write an output file, this function
-/// returns an I/O error. If the ASDL specification is not valid, this function
-/// returns a syntax or code-generation error.
+/// If the generator cannot read `src` or write `dst`, this function returns an I/O error.
+/// If the ASDL specification is invalid, this function returns a syntax or code-generation error.
 ///
 /// # Examples
 ///
@@ -444,9 +430,8 @@ pub(crate) fn generate_flat_from_module(
 /// )?;
 ///
 /// let files = dbt_asdl::codegen::rust::generate_flat(&spec, dir.join("gen_flat.rs"))?;
-/// assert_eq!(files.len(), 2);
+/// assert_eq!(files, vec![dir.join("gen_flat.rs")]);
 /// assert!(dir.join("gen_flat.rs").is_file());
-/// assert!(dir.join("gen_convert.rs").is_file());
 ///
 /// fs::remove_dir_all(&dir)?;
 /// # Ok::<(), Box<dyn std::error::Error>>(())
@@ -467,11 +452,14 @@ pub fn generate_flat(
     let mod_node = asdl::parse_str(source)?;
     let generated = generate_flat_from_module(&mod_node, input_name, schema_hash)?;
 
-    let convert_path = dst.with_file_name("gen_convert.rs");
-    fs::write(dst, &generated.flat)?;
-    fs::write(&convert_path, &generated.convert)?;
+    if let Some(parent) = dst.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(dst, &generated)?;
 
-    Ok(vec![dst.to_path_buf(), convert_path])
+    Ok(vec![dst.to_path_buf()])
 }
 
 pub(crate) fn generate_cpp_flat_from_module(
