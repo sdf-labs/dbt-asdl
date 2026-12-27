@@ -13,6 +13,20 @@ use crate::sexpr::{Sexpr, write_escaped};
 
 const DEFAULT_ARENA_CAPACITY: usize = 4096;
 
+pub(crate) struct ArenaAllocLimit;
+
+#[cold]
+#[inline(never)]
+fn handle_alloc_err(has_limit: bool, silent_limit: bool) -> ! {
+    if has_limit {
+        if silent_limit {
+            std::panic::resume_unwind(Box::new(ArenaAllocLimit));
+        }
+        panic!("arena allocation limit exceeded");
+    }
+    panic!("out of memory");
+}
+
 /// Bump arena that owns all node, list, and copied string memory for one AST.
 ///
 /// Types allocated in this arena must not need `Drop`. When the arena drops,
@@ -20,6 +34,7 @@ const DEFAULT_ARENA_CAPACITY: usize = 4096;
 #[derive(Debug)]
 pub struct Arena {
     bump: bumpalo::Bump,
+    silent_limit: bool,
 }
 
 impl Arena {
@@ -34,7 +49,41 @@ impl Arena {
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
             bump: bumpalo::Bump::with_capacity(capacity),
+            silent_limit: false,
         }
+    }
+
+    /// Creates an arena with a maximum backing allocation of `max_bytes` bytes.
+    #[inline]
+    pub fn with_limit(max_bytes: usize) -> Self {
+        let bump = bumpalo::Bump::new();
+        bump.set_allocation_limit(Some(max_bytes));
+        Self {
+            bump,
+            silent_limit: false,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn with_silent_limit(max_bytes: usize) -> Self {
+        let bump = bumpalo::Bump::new();
+        bump.set_allocation_limit(Some(max_bytes));
+        Self {
+            bump,
+            silent_limit: true,
+        }
+    }
+
+    /// Sets or clears the backing allocation limit in bytes.
+    #[inline]
+    pub fn set_allocation_limit(&self, limit: Option<usize>) {
+        self.bump.set_allocation_limit(limit);
+    }
+
+    /// Returns the backing allocation limit in bytes, or `None` when unlimited.
+    #[inline]
+    pub fn allocation_limit(&self) -> Option<usize> {
+        self.bump.allocation_limit()
     }
 
     /// Runs `f` with a temporary arena and returns its result.
@@ -60,27 +109,39 @@ impl Arena {
     #[allow(clippy::mut_from_ref)]
     pub fn alloc<T>(&self, value: T) -> &mut T {
         const { assert!(!std::mem::needs_drop::<T>()) };
-        self.bump.alloc(value)
+        self.bump.try_alloc(value).unwrap_or_else(|_| {
+            handle_alloc_err(self.bump.allocation_limit().is_some(), self.silent_limit)
+        })
     }
 
     /// Copies `s` into this arena and returns an [`ArenaStr`] for the copy.
     #[inline]
     pub fn alloc_str<'a>(&'a self, s: &str) -> ArenaStr<'a> {
-        ArenaStr::from_str(self.bump.alloc_str(s))
+        let copied = self.bump.try_alloc_str(s).unwrap_or_else(|_| {
+            handle_alloc_err(self.bump.allocation_limit().is_some(), self.silent_limit)
+        });
+        ArenaStr::from_str(copied)
     }
 
     /// Copies `src` into this arena and returns a mutable slice for the copy.
     #[inline]
     #[allow(clippy::mut_from_ref)]
     pub fn alloc_slice_copy<'a, T: Copy>(&'a self, src: &[T]) -> &'a mut [T] {
-        self.bump.alloc_slice_copy(src)
+        self.bump.try_alloc_slice_copy(src).unwrap_or_else(|_| {
+            handle_alloc_err(self.bump.allocation_limit().is_some(), self.silent_limit)
+        })
     }
 
     #[inline]
     pub(crate) fn alloc_list_store<T>(&self, cap: usize) -> NonNull<T> {
         const { assert!(!std::mem::needs_drop::<T>()) };
         let layout = Layout::array::<T>(cap).expect("slice layout overflow");
-        self.bump.alloc_layout(layout).cast::<T>()
+        self.bump
+            .try_alloc_layout(layout)
+            .unwrap_or_else(|_| {
+                handle_alloc_err(self.bump.allocation_limit().is_some(), self.silent_limit)
+            })
+            .cast::<T>()
     }
 
     /// Returns the total number of bytes allocated by the underlying bump chunks.
@@ -885,6 +946,31 @@ mod tests {
         let s = small.alloc_str("abc");
         assert_eq!(s, "abc");
         assert!(small.allocated_bytes() > 0);
+    }
+
+    #[test]
+    fn arena_allocation_limit_panics_publicly_and_unwinds_silently_for_ffi() {
+        let public = Arena::with_limit(64);
+        assert_eq!(public.allocation_limit(), Some(64));
+        let public_err = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = public.alloc_slice_copy(&[0_u8; 256]);
+        }))
+        .expect_err("public allocation above limit must panic");
+        assert!(!public_err.is::<ArenaAllocLimit>());
+        assert_eq!(public_err.downcast_ref::<&str>(), Some(&"arena allocation limit exceeded"));
+
+        let silent = Arena::with_silent_limit(64);
+        assert_eq!(silent.allocation_limit(), Some(64));
+        let silent_err = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = silent.alloc_slice_copy(&[0_u8; 256]);
+        }))
+        .expect_err("silent allocation above limit must unwind with marker");
+        assert!(silent_err.is::<ArenaAllocLimit>());
+
+        silent.set_allocation_limit(None);
+        assert_eq!(silent.allocation_limit(), None);
+        let big = silent.alloc_slice_copy(&[7_u8; 256]);
+        assert_eq!(big.len(), 256);
     }
 
     #[test]

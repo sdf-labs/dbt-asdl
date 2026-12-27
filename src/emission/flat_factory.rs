@@ -62,13 +62,22 @@ pub(crate) fn build_flat_rust_context(
         referenced_simple_sums,
     ) = build_stable_and_freeze(mod_node, infos);
 
-    let (schema_strings, schema_fields, schema_ctors, schema_types, type_constants) =
-        build_schema_tables(mod_node, layout)?;
+    let (
+        module_name_off,
+        module_name_len,
+        schema_strings,
+        schema_fields,
+        schema_ctors,
+        schema_types,
+        type_constants,
+    ) = build_schema_tables(mod_node, layout)?;
 
     Ok(FlatRustFileContext {
         input_name: input_name.to_string(),
         abi_version: mod_node.version,
         schema_hash,
+        module_name_off,
+        module_name_len,
         tag_enums,
         arena_roots,
         has_stable,
@@ -842,21 +851,21 @@ fn field_enc(
     f: &Field,
     infos: &HashMap<String, FlatTypeInfo>,
     layout: &FlatLayout,
-) -> (&'static str, Option<u16>) {
+) -> (&'static str, u16) {
     let t = f.ty.as_str();
+    let idx = layout.type_index[t] as u16;
     if f.seq {
-        return ("Seq", Some(layout.type_index[t] as u16));
+        return ("Seq", idx);
     }
     let opt = f.opt;
     match t {
-        "bool" => (if opt { "OptBool" } else { "Bool" }, None),
-        "byte" => (if opt { "OptByte" } else { "Byte" }, None),
-        "int" => (if opt { "OptInt" } else { "Int" }, None),
-        "long" => (if opt { "OptLong" } else { "Long" }, None),
-        "identifier" | "string" => (if opt { "OptStr" } else { "Str" }, None),
+        "bool" => (if opt { "OptBool" } else { "Bool" }, idx),
+        "byte" => (if opt { "OptByte" } else { "Byte" }, idx),
+        "int" => (if opt { "OptInt" } else { "Int" }, idx),
+        "long" => (if opt { "OptLong" } else { "Long" }, idx),
+        "identifier" | "string" => (if opt { "OptStr" } else { "Str" }, idx),
         _ => {
             let ti = &infos[t];
-            let idx = Some(layout.type_index[t] as u16);
             if ti.kind == FlatInfoKind::SimpleSum {
                 (if opt { "OptSimpleSum" } else { "SimpleSum" }, idx)
             } else if opt {
@@ -871,6 +880,8 @@ fn field_enc(
 }
 
 type SchemaTables = (
+    u16,
+    u16,
     String,
     Vec<FlatSchemaFieldModel>,
     Vec<FlatSchemaCtorModel>,
@@ -913,12 +924,14 @@ fn build_schema_tables(
 
     let infos = &layout.infos;
     let mut pool = StringPool::new();
+    let (module_name_off, module_name_len) = pool.intern(&mod_node.name)?;
     let mut schema_fields = Vec::new();
     let mut product_field_range: HashMap<String, (u16, u16)> = HashMap::new();
     let mut ctor_field_range: HashMap<(String, usize), (u16, u16)> = HashMap::new();
 
     let push_fields = |owner: &str,
                        fields: &[Field],
+                       attr_count: usize,
                        pool: &mut StringPool,
                        rows: &mut Vec<FlatSchemaFieldModel>|
      -> Result<(u16, u16), CodegenError> {
@@ -929,7 +942,7 @@ fn build_schema_tables(
             .map_err(|_| CodegenError("schema field table exceeds u16::MAX entries".to_string()))?;
         let fcnt = u16::try_from(fields.len())
             .map_err(|_| CodegenError("record field count exceeds u16::MAX".to_string()))?;
-        for f in fields {
+        for (idx, f) in fields.iter().enumerate() {
             let fname = f.name.as_deref().unwrap();
             let (name_off, name_len) = pool.intern(fname)?;
             let (enc, type_index) = field_enc(f, infos, layout);
@@ -940,6 +953,7 @@ fn build_schema_tables(
                 rust_field: rust_field(fname),
                 type_index,
                 enc,
+                is_attr: idx < attr_count,
             });
         }
         Ok((foff, fcnt))
@@ -950,14 +964,21 @@ fn build_schema_tables(
         if info.kind == FlatInfoKind::Product {
             let owner = product_rust_ty(info, "<'static>", "super");
             let rf = info.record_fields(None);
-            let range = push_fields(&owner, &rf, &mut pool, &mut schema_fields)?;
+            let range =
+                push_fields(&owner, &rf, info.attributes.len(), &mut pool, &mut schema_fields)?;
             product_field_range.insert(info.name.clone(), range);
         } else if info.kind == FlatInfoKind::CompoundSum {
             for (tag, c) in info.constructors.iter().enumerate() {
                 if info.ctor_has_record(c) {
                     let owner = payload_rust_ty(info, c, infos, "<'static>", "super");
                     let rf = info.record_fields(Some(c));
-                    let range = push_fields(&owner, &rf, &mut pool, &mut schema_fields)?;
+                    let range = push_fields(
+                        &owner,
+                        &rf,
+                        info.attributes.len(),
+                        &mut pool,
+                        &mut schema_fields,
+                    )?;
                     ctor_field_range.insert((info.name.clone(), tag), range);
                 }
             }
@@ -1021,6 +1042,7 @@ fn build_schema_tables(
                 enc: builtin_enc(t).unwrap(),
                 record_size_expr: "0".to_string(),
                 record_align_expr: "0".to_string(),
+                stable: false,
                 ctor_off: 0,
                 ctor_count: 0,
                 field_off: 0,
@@ -1065,6 +1087,7 @@ fn build_schema_tables(
                 enc,
                 record_size_expr,
                 record_align_expr,
+                stable: info.stable,
                 ctor_off,
                 ctor_count,
                 field_off,
@@ -1083,7 +1106,15 @@ fn build_schema_tables(
         })
         .collect();
 
-    Ok((pool.bytes, schema_fields, schema_ctors, schema_types, type_constants))
+    Ok((
+        module_name_off,
+        module_name_len,
+        pool.bytes,
+        schema_fields,
+        schema_ctors,
+        schema_types,
+        type_constants,
+    ))
 }
 
 fn cpp_field(name: &str) -> String {

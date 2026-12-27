@@ -824,6 +824,41 @@ int32_t cpp_test_abi_and_primitives() {
         return 18;
     }
 
+    AsdlDiagnostic sample_diag{Str::from_view("err"), AsdlSpan{}, SEVERITY_ERROR, 9};
+    FlatTree err_session_tree{};
+    err_session_tree.status = STATUS_ERROR;
+    err_session_tree.root_type = NONE_U16;
+    err_session_tree.root_ptr = nullptr;
+    err_session_tree.schema = &ok_runtime_schema;
+    err_session_tree.diagnostics = &sample_diag;
+    err_session_tree.diagnostic_count = 1;
+    err_session_tree.release = [](FlatTree*) {};
+    auto err_view = TreeView::from_raw(&err_session_tree, &err);
+    if (!err_view || err_view->is_ok() || err_view->has_root() ||
+        err_view->try_root().has_value() || !err_view->to_sexpr().empty()) {
+        return 23;
+    }
+    auto err_owned = Tree::from_raw(&err_session_tree, &err);
+    if (!err_owned || err_owned->status() != STATUS_ERROR || err_owned->has_root()) {
+        return 24;
+    }
+
+    FlatTree null_diag_tree = err_session_tree;
+    null_diag_tree.diagnostics = nullptr;
+    if (TreeView::from_raw(&null_diag_tree, &err).has_value() || err != AbiError::null_tree()) {
+        return 25;
+    }
+
+    FlatTree bad_root_type_tree{};
+    bad_root_type_tree.status = STATUS_OK;
+    bad_root_type_tree.root_type = NONE_U16;
+    bad_root_type_tree.root_ptr = &dummy;
+    bad_root_type_tree.schema = &ok_runtime_schema;
+    if (TreeView::from_raw(&bad_root_type_tree, &err).has_value() ||
+        err != AbiError::invalid_root_type(NONE_U16, 0)) {
+        return 26;
+    }
+
     std::string msg;
     if (validate_schema(bad_runtime_schema, 1, &msg)) {
         return 19;

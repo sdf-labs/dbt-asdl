@@ -24,6 +24,23 @@ inline constexpr uint8_t NONE_U8 = std::numeric_limits<uint8_t>::max();
 inline constexpr int32_t NONE_I32 = std::numeric_limits<int32_t>::min();
 inline constexpr int64_t NONE_I64 = std::numeric_limits<int64_t>::min();
 
+inline constexpr uint8_t TYPE_FLAG_STABLE = 0x01;
+inline constexpr uint8_t FIELD_FLAG_ATTR = 0x01;
+
+inline constexpr uint32_t PARSE_COPY_INPUT = 0x01;
+inline constexpr uint16_t TREE_FLAG_COPIED_INPUT = 0x01;
+
+inline constexpr uint32_t STATUS_OK = 0;
+inline constexpr uint32_t STATUS_ERROR = 1;
+inline constexpr uint32_t STATUS_ALLOC_LIMIT = 2;
+inline constexpr uint32_t STATUS_INVALID_UTF8 = 3;
+inline constexpr uint32_t STATUS_INVALID_INPUT = 4;
+inline constexpr uint32_t STATUS_PANIC = 5;
+
+inline constexpr uint32_t SEVERITY_ERROR = 0;
+inline constexpr uint32_t SEVERITY_WARNING = 1;
+inline constexpr uint32_t SEVERITY_NOTE = 2;
+
 inline constexpr size_t ARENA_LIST_INLINE_CAPACITY = (sizeof(void*) == 4) ? 4 : 3;
 
 struct Str {
@@ -401,6 +418,9 @@ struct FlatFieldInfo {
     uint16_t offset;
     uint16_t type_index;
     uint8_t enc;
+    uint8_t flags;
+
+    constexpr bool is_attr() const noexcept { return (flags & FIELD_FLAG_ATTR) != 0; }
 };
 
 struct FlatCtorInfo {
@@ -418,10 +438,13 @@ struct FlatTypeInfo {
     uint8_t enc;
     uint16_t record_size;
     uint8_t record_align;
+    uint8_t flags;
     uint16_t ctor_off;
     uint16_t ctor_count;
     uint16_t field_off;
     uint16_t field_count;
+
+    constexpr bool is_stable() const noexcept { return (flags & TYPE_FLAG_STABLE) != 0; }
 };
 
 struct FlatSchema {
@@ -432,6 +455,8 @@ struct FlatSchema {
     uint16_t type_count;
     uint16_t ctor_count;
     uint16_t field_count;
+    FlatName module_name;
+    uint16_t flags;
     const uint8_t* strings;
     const FlatTypeInfo* types;
     const FlatCtorInfo* ctors;
@@ -443,54 +468,73 @@ struct FlatSchema {
         }
         return std::string_view(reinterpret_cast<const char*>(strings + name.off), name.len);
     }
+
+    std::string_view module_name_view() const noexcept { return resolve_name(module_name); }
+};
+
+struct AsdlLocation {
+    OptInt lineno;
+    OptInt col_offset;
+    OptLong index;
+};
+
+struct AsdlSpan {
+    AsdlLocation start;
+    AsdlLocation end;
+};
+
+struct AsdlDiagnostic {
+    Str message;
+    AsdlSpan span;
+    uint32_t severity;
+    uint32_t code;
+};
+
+struct AsdlParseOptions {
+    uint32_t flags;
+    uint32_t reserved;
+    size_t max_arena_bytes;
 };
 
 struct FlatTree {
+    uint32_t status;
     uint16_t root_type;
+    uint16_t flags;
     const uint8_t* root_ptr;
     const FlatSchema* schema;
+    const AsdlDiagnostic* diagnostics;
+    size_t diagnostic_count;
     void (*release)(FlatTree*);
 };
 
 using FlatParseFn = FlatTree* (*)(
     const uint8_t* src,
     size_t src_len,
-    uint8_t* err_buf,
-    size_t err_buf_cap,
-    size_t* err_len
+    const AsdlParseOptions* options
 );
 
 struct FlatDialect {
-    const uint8_t* name_ptr;
-    const uint8_t* dialect_version_ptr;
-    uint32_t name_len;
-    uint32_t dialect_version_len;
+    Str name_str;
+    Str dialect_version_str;
     const FlatSchema* schema;
     FlatParseFn parse;
 
-    std::string_view name() const noexcept {
-        if (name_len == 0) {
-            return std::string_view();
-        }
-        return std::string_view(reinterpret_cast<const char*>(name_ptr), name_len);
-    }
+    std::string_view name() const noexcept { return name_str.as_view(); }
 
-    std::string_view dialect_version() const noexcept {
-        if (dialect_version_len == 0) {
-            return std::string_view();
-        }
-        return std::string_view(
-            reinterpret_cast<const char*>(dialect_version_ptr),
-            dialect_version_len
-        );
-    }
+    std::string_view dialect_version() const noexcept { return dialect_version_str.as_view(); }
 };
 
+struct FlatDialectBundle {
+    uint32_t runtime_abi_version;
+    uint32_t count;
+    const FlatDialect* const* dialects;
+};
 enum class AbiErrorKind : uint8_t {
     RuntimeAbiVersion,
     AbiVersion,
     NullTree,
     NullSchema,
+    InvalidRootType,
 };
 
 struct AbiError {
@@ -514,6 +558,14 @@ struct AbiError {
         return AbiError{AbiErrorKind::NullSchema, 0, 0};
     }
 
+    static constexpr AbiError invalid_root_type(uint16_t root_type, uint16_t type_count) noexcept {
+        return AbiError{
+            AbiErrorKind::InvalidRootType,
+            static_cast<uint32_t>(root_type),
+            static_cast<uint32_t>(type_count)
+        };
+    }
+
     constexpr bool operator==(const AbiError& other) const noexcept {
         return kind == other.kind && found == other.found && expected == other.expected;
     }
@@ -531,6 +583,9 @@ struct AbiError {
                 return "null tree";
             case AbiErrorKind::NullSchema:
                 return "null schema";
+            case AbiErrorKind::InvalidRootType:
+                return "invalid root type index " + std::to_string(found) +
+                       " (schema has " + std::to_string(expected) + " types)";
         }
         return "unknown ABI error";
     }
@@ -703,47 +758,67 @@ inline bool validate_field_range(
             }
             return false;
         }
-        bool references_type = (*enc == FlatEnc::SimpleSum || *enc == FlatEnc::Node ||
-                                *enc == FlatEnc::InlineNode || *enc == FlatEnc::OptSimpleSum ||
-                                *enc == FlatEnc::OptNode || *enc == FlatEnc::Seq);
-        if (references_type) {
-            if (f.type_index >= type_count) {
-                if (err_out) {
-                    *err_out = std::string(owner) + "." + std::string(*fname) + ": type index " +
-                               std::to_string(f.type_index) + " out of range";
-                }
-                return false;
+        if ((f.flags & ~FIELD_FLAG_ATTR) != 0) {
+            if (err_out) {
+                *err_out = std::string(owner) + "." + std::string(*fname) + ": unknown flags " +
+                           std::to_string(f.flags);
             }
-            auto target_kind = flat_type_kind_from_u8(types[f.type_index].kind);
-            bool target_ok = false;
-            switch (*enc) {
-                case FlatEnc::InlineNode:
-                    target_ok = (target_kind == FlatTypeKind::Product);
-                    break;
-                case FlatEnc::SimpleSum:
-                case FlatEnc::OptSimpleSum:
-                    target_ok = (target_kind == FlatTypeKind::SimpleSum);
-                    break;
-                case FlatEnc::Node:
-                case FlatEnc::OptNode:
-                    target_ok =
-                        (target_kind == FlatTypeKind::Product || target_kind == FlatTypeKind::Sum);
-                    break;
-                case FlatEnc::Seq:
-                    target_ok = target_kind.has_value();
-                    break;
-                default:
-                    target_ok = true;
-                    break;
+            return false;
+        }
+        if (f.type_index >= type_count) {
+            if (err_out) {
+                *err_out = std::string(owner) + "." + std::string(*fname) + ": type index " +
+                           std::to_string(f.type_index) + " out of range";
             }
-            if (!target_ok) {
-                if (err_out) {
-                    *err_out = std::string(owner) + "." + std::string(*fname) +
-                               ": encoding targets incompatible type index " +
-                               std::to_string(f.type_index);
-                }
-                return false;
+            return false;
+        }
+        auto target_kind = flat_type_kind_from_u8(types[f.type_index].kind);
+        auto target_enc = flat_enc_from_u8(types[f.type_index].enc);
+        bool target_ok = false;
+        switch (*enc) {
+            case FlatEnc::Bool:
+            case FlatEnc::OptBool:
+                target_ok = (target_kind == FlatTypeKind::Builtin && target_enc == FlatEnc::Bool);
+                break;
+            case FlatEnc::Byte:
+            case FlatEnc::OptByte:
+                target_ok = (target_kind == FlatTypeKind::Builtin && target_enc == FlatEnc::Byte);
+                break;
+            case FlatEnc::Int:
+            case FlatEnc::OptInt:
+                target_ok = (target_kind == FlatTypeKind::Builtin && target_enc == FlatEnc::Int);
+                break;
+            case FlatEnc::Long:
+            case FlatEnc::OptLong:
+                target_ok = (target_kind == FlatTypeKind::Builtin && target_enc == FlatEnc::Long);
+                break;
+            case FlatEnc::Str:
+            case FlatEnc::OptStr:
+                target_ok = (target_kind == FlatTypeKind::Builtin && target_enc == FlatEnc::Str);
+                break;
+            case FlatEnc::InlineNode:
+                target_ok = (target_kind == FlatTypeKind::Product);
+                break;
+            case FlatEnc::SimpleSum:
+            case FlatEnc::OptSimpleSum:
+                target_ok = (target_kind == FlatTypeKind::SimpleSum);
+                break;
+            case FlatEnc::Node:
+            case FlatEnc::OptNode:
+                target_ok =
+                    (target_kind == FlatTypeKind::Product || target_kind == FlatTypeKind::Sum);
+                break;
+            case FlatEnc::Seq:
+                target_ok = (target_kind.has_value() && target_enc.has_value());
+                break;
+        }
+        if (!target_ok) {
+            if (err_out) {
+                *err_out = std::string(owner) + "." + std::string(*fname) +
+                           ": encoding targets incompatible type index " +
+                           std::to_string(f.type_index);
             }
+            return false;
         }
     }
     return true;
@@ -864,6 +939,12 @@ inline bool validate_schema(
         }
         return false;
     }
+    if (schema.flags != 0) {
+        if (err_out) {
+            *err_out = "schema has unknown flags " + std::to_string(schema.flags);
+        }
+        return false;
+    }
     if (schema.strings_len > 0 && schema.strings == nullptr) {
         if (err_out) {
             *err_out = "null string table";
@@ -886,6 +967,15 @@ inline bool validate_schema(
         if (err_out) {
             *err_out = "null field table";
         }
+        return false;
+    }
+    if (!detail::validate_name(
+            schema.strings,
+            schema.strings_len,
+            schema.module_name,
+            "schema module_name",
+            err_out
+        )) {
         return false;
     }
 
@@ -928,6 +1018,19 @@ inline bool validate_schema(
         if (!enc_ok) {
             if (err_out) {
                 *err_out = "type " + std::string(*name) + ": incompatible kind and encoding";
+            }
+            return false;
+        }
+        if ((t.flags & ~TYPE_FLAG_STABLE) != 0) {
+            if (err_out) {
+                *err_out =
+                    "type " + std::string(*name) + ": unknown flags " + std::to_string(t.flags);
+            }
+            return false;
+        }
+        if (*kind == FlatTypeKind::Builtin && t.is_stable()) {
+            if (err_out) {
+                *err_out = "type " + std::string(*name) + ": builtin cannot be marked @stable";
             }
             return false;
         }
@@ -1108,11 +1211,32 @@ public:
             }
             return std::nullopt;
         }
-        if (raw->root_ptr == nullptr) {
+        if (raw->status == STATUS_OK && raw->root_ptr == nullptr) {
             if (err_out) {
                 *err_out = AbiError::null_tree();
             }
             return std::nullopt;
+        }
+        if (raw->diagnostic_count > 0 && raw->diagnostics == nullptr) {
+            if (err_out) {
+                *err_out = AbiError::null_tree();
+            }
+            return std::nullopt;
+        }
+        if (raw->root_ptr != nullptr) {
+            if (raw->root_type >= schema->type_count || schema->types == nullptr) {
+                if (err_out) {
+                    *err_out = AbiError::invalid_root_type(raw->root_type, schema->type_count);
+                }
+                return std::nullopt;
+            }
+            auto kind = flat_type_kind_from_u8(schema->types[raw->root_type].kind);
+            if (kind != FlatTypeKind::Product && kind != FlatTypeKind::Sum) {
+                if (err_out) {
+                    *err_out = AbiError::invalid_root_type(raw->root_type, schema->type_count);
+                }
+                return std::nullopt;
+            }
         }
         return TreeView(raw);
     }
@@ -1127,6 +1251,12 @@ public:
 
     uint64_t schema_hash() const noexcept { return raw_->schema->schema_hash; }
 
+    uint32_t status() const noexcept { return raw_->status; }
+    bool is_ok() const noexcept { return raw_->status == STATUS_OK; }
+    bool has_root() const noexcept { return raw_->root_ptr != nullptr; }
+    bool has_copied_input() const noexcept { return (raw_->flags & TREE_FLAG_COPIED_INPUT) != 0; }
+
+    inline std::optional<Node> try_root() const noexcept;
     std::string_view resolve_name(FlatName name) const noexcept {
         return raw_->schema->resolve_name(name);
     }
@@ -1672,7 +1802,15 @@ inline Value read_field(
 
 } // namespace detail
 
+inline std::optional<Node> TreeView::try_root() const noexcept {
+    if (raw_ == nullptr || raw_->root_ptr == nullptr) {
+        return std::nullopt;
+    }
+    return Node(raw_, raw_->root_ptr, raw_->root_type);
+}
+
 inline Node TreeView::root() const noexcept {
+    assert(raw_ != nullptr && raw_->root_ptr != nullptr);
     return Node(raw_, raw_->root_ptr, raw_->root_type);
 }
 
@@ -1961,8 +2099,12 @@ inline void write_value(const FlatTree* flat, Value value, std::string& out) {
 } // namespace detail
 
 inline std::string TreeView::to_sexpr() const {
+    auto r = try_root();
+    if (!r) {
+        return std::string();
+    }
     std::string out;
-    detail::write_node(root(), out);
+    detail::write_node(*r, out);
     return out;
 }
 
@@ -1984,13 +2126,16 @@ static_assert(sizeof(PortRef) == sizeof(void*) && alignof(PortRef) == alignof(vo
 static_assert(sizeof(OptPortRef) == sizeof(void*) && alignof(OptPortRef) == alignof(void*));
 static_assert(sizeof(FlatName) == 4 && alignof(FlatName) == 2);
 static_assert(sizeof(FlatFieldInfo) == 10 && alignof(FlatFieldInfo) == 2);
+static_assert(offsetof(FlatFieldInfo, flags) == 9);
 static_assert(sizeof(FlatCtorInfo) == 14 && alignof(FlatCtorInfo) == 2);
 static_assert(offsetof(FlatCtorInfo, payload_size) == 8);
 static_assert(sizeof(FlatTypeInfo) == 18 && alignof(FlatTypeInfo) == 2);
 static_assert(
     offsetof(FlatTypeInfo, record_size) == 6 && offsetof(FlatTypeInfo, record_align) == 8 &&
-    offsetof(FlatTypeInfo, ctor_off) == 10
+    offsetof(FlatTypeInfo, flags) == 9 && offsetof(FlatTypeInfo, ctor_off) == 10
 );
+static_assert(sizeof(AsdlLocation) == 16 && alignof(AsdlLocation) == alignof(int64_t));
+static_assert(sizeof(AsdlSpan) == 32 && alignof(AsdlSpan) == alignof(int64_t));
 
 static_assert(sizeof(void*) != 8 || (sizeof(ArenaList<uint8_t>) == 16 && alignof(ArenaList<uint8_t>) == 8));
 static_assert(sizeof(void*) != 8 || (sizeof(ArenaList<int32_t>) == 24 && alignof(ArenaList<int32_t>) == 8));
@@ -2000,14 +2145,24 @@ static_assert(std::is_standard_layout_v<ArenaList<uint8_t>>);
 static_assert(std::is_standard_layout_v<ArenaList<int32_t>>);
 static_assert(std::is_standard_layout_v<ArenaList<const uint8_t*>>);
 static_assert(std::is_standard_layout_v<ArenaList<Str>>);
-static_assert(sizeof(void*) != 8 || (sizeof(FlatTree) == 32 && alignof(FlatTree) == 8));
+static_assert(sizeof(void*) != 8 || (sizeof(AsdlDiagnostic) == 56 && alignof(AsdlDiagnostic) == 8));
+static_assert(sizeof(void*) != 8 || (sizeof(AsdlParseOptions) == 16 && alignof(AsdlParseOptions) == 8));
+static_assert(sizeof(void*) != 8 || (sizeof(FlatTree) == 48 && alignof(FlatTree) == 8));
 static_assert(
     sizeof(void*) != 8 ||
-    (offsetof(FlatTree, root_type) == 0 && offsetof(FlatTree, root_ptr) == 8 &&
-     offsetof(FlatTree, schema) == 16 && offsetof(FlatTree, release) == 24)
+    (offsetof(FlatTree, status) == 0 && offsetof(FlatTree, root_type) == 4 &&
+     offsetof(FlatTree, flags) == 6 && offsetof(FlatTree, root_ptr) == 8 &&
+     offsetof(FlatTree, schema) == 16 && offsetof(FlatTree, diagnostics) == 24 &&
+     offsetof(FlatTree, diagnostic_count) == 32 && offsetof(FlatTree, release) == 40)
 );
-static_assert(sizeof(void*) != 8 || (sizeof(FlatDialect) == 40 && alignof(FlatDialect) == 8));
+static_assert(sizeof(void*) != 8 || (sizeof(FlatDialect) == 48 && alignof(FlatDialect) == 8));
+static_assert(sizeof(void*) != 8 || (sizeof(FlatDialectBundle) == 16 && alignof(FlatDialectBundle) == 8));
 static_assert(sizeof(void*) != 8 || (sizeof(FlatSchema) == 64 && alignof(FlatSchema) == 8));
+static_assert(
+    sizeof(void*) != 8 ||
+    (offsetof(FlatSchema, module_name) == 26 && offsetof(FlatSchema, flags) == 30 &&
+     offsetof(FlatSchema, strings) == 32)
+);
 static_assert(sizeof(void*) != 8 || (sizeof(TreeView) == 8 && alignof(TreeView) == 8));
 static_assert(sizeof(void*) != 8 || (sizeof(Tree) == 8 && alignof(Tree) == 8));
 static_assert(sizeof(void*) != 8 || (sizeof(Node) == 24 && alignof(Node) == 8));
