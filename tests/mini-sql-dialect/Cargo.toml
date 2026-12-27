@@ -10,7 +10,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-dbt-asdl = { path = "../..", default-features = false }
+dbt-asdl = { path = "../..", default-features = false, features = ["runtime"] }
 
 [build-dependencies]
-dbt-asdl = { path = "../..", default-features = false }
+dbt-asdl = { path = "../..", default-features = false, features = ["codegen"] }

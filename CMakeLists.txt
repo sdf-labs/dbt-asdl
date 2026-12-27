@@ -39,7 +39,7 @@ if(DBT_ASDL_CPP_SHIM AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/flat_cpp.cpp"
     set(DBT_ASDL_GEN_FLAT_HPP "${DBT_ASDL_GEN_DIR}/gen_flat.hpp")
     if(NOT EXISTS "${DBT_ASDL_GEN_FLAT_HPP}")
         execute_process(
-            COMMAND cargo run --quiet --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml"
+            COMMAND cargo run --quiet --features codegen --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml"
                 -- --cpp-flat
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/mini_sql.asdl"
                 "${DBT_ASDL_GEN_FLAT_HPP}"
@@ -48,7 +48,7 @@ if(DBT_ASDL_CPP_SHIM AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/flat_cpp.cpp"
     endif()
     add_custom_command(
         OUTPUT "${DBT_ASDL_GEN_FLAT_HPP}"
-        COMMAND cargo run --quiet --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml"
+        COMMAND cargo run --quiet --features codegen --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml"
             -- --cpp-flat
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/mini_sql.asdl"
             "${DBT_ASDL_GEN_FLAT_HPP}"

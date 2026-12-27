@@ -1,0 +1,13 @@
+[package]
+name = "dbt-asdl-tests"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+publish = false
+
+[dependencies]
+dbt-asdl = { path = "../..", features = ["runtime", "loader"] }
+
+[build-dependencies]
+cc = "1"
+dbt-asdl = { path = "../..", default-features = false, features = ["codegen"] }

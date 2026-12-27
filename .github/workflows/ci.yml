@@ -37,7 +37,15 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: cargo clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+      - name: cargo check feature matrix
+        run: |
+          cargo check -p dbt-asdl --no-default-features
+          cargo check -p dbt-asdl --no-default-features --features runtime
+          cargo check -p dbt-asdl --no-default-features --features loader
+          cargo check -p dbt-asdl --no-default-features --features codegen
+          cargo check -p dbt-asdl --all-features
 
   unittests:
     name: cargo test (${{ matrix.os }}, ${{ matrix.rust }})
@@ -69,7 +77,10 @@ jobs:
           key: ${{ matrix.os }}-${{ matrix.rust }}
 
       - name: cargo test
-        run: cargo test --workspace --all-targets
+        run: cargo test --workspace --all-targets --all-features
 
       - name: cargo test (doc)
-        run: cargo test --workspace --doc
+        run: cargo test --workspace --doc --all-features
+
+      - name: cargo test (runtime only)
+        run: cargo test -p dbt-asdl --no-default-features --features runtime

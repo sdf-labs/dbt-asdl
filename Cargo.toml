@@ -1,3 +1,7 @@
+[workspace]
+resolver = "3"
+members = [".", "tests/integration"]
+
 [package]
 name = "dbt-asdl"
 version = "2.1.2"
@@ -8,25 +12,35 @@ description = "ASDL parser and code generator for SQL-like AST definitions."
 license = "Apache-2.0"
 repository = "https://github.com/sdf-labs/dbt-asdl"
 readme = "README.md"
-exclude = ["src/snapshots/", "tests/", "build.rs"]
+exclude = ["src/snapshots/", "tests/"]
+
+[[bin]]
+name = "dbt-asdl"
+path = "src/main.rs"
+required-features = ["codegen"]
+
+[[test]]
+name = "cli"
+required-features = ["codegen"]
 
 [features]
-default = ["loader"]
-loader = ["dep:libloading"]
+default = ["runtime"]
+runtime = ["dep:bumpalo"]
+loader = ["runtime", "dep:libloading"]
+codegen = ["dep:minijinja", "dep:serde"]
 
 [dependencies]
-bumpalo = "3.20"
+bumpalo = { version = "3.20", optional = true }
 libloading = { version = "0.8", optional = true }
-minijinja = { version = "2.24", default-features = false, features = ["builtins", "macros", "multi_template", "serde"] }
-serde = { version = "1", features = ["derive"] }
+minijinja = { version = "2.24", default-features = false, features = ["builtins", "macros", "multi_template", "serde"], optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
 
 [dev-dependencies]
 insta = "1.49.0"
 semver = "1.0.28"
-[build-dependencies]
-cc = "1"
-minijinja = { version = "2.24", default-features = false, features = ["builtins", "macros", "multi_template", "serde"] }
-serde = { version = "1", features = ["derive"] }
 
 [lints.rust]
 missing_docs = "warn"
+
+[package.metadata.docs.rs]
+all-features = true

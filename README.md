@@ -20,6 +20,14 @@ The flat C++ backend (`dbt_asdl::codegen::cpp::generate_flat`) writes one C++17 
 
 The C++ runtime header (`include/dbt_asdl/flat_runtime.hpp`) wraps `*mut FlatTree` in `dbt_asdl::Tree` and `dbt_asdl::TreeView` for untyped and typed tree traversal. `dbt_asdl::codegen::cpp::write_runtime_header` writes `<dbt_asdl/flat_runtime.hpp>` into an include directory for build scripts and SDK bundles.
 
+### Cargo Features
+
+`dbt-asdl` splits its runtime and code generator across three Cargo features:
+
+- `runtime` (default): `#[repr(C)]` arena AST primitives, `Sexpr`, and `FlatTree` runtime (`bumpalo` only).
+- `loader`: host-side `cdylib` dialect loader (`Dialect`, `LoadError`). Enables `runtime`.
+- `codegen`: ASDL parser (`schema`), Rust and C++ code generators (`codegen`), and the `dbt-asdl` CLI (`minijinja` and `serde`).
+
 ## Rust Build (`build.rs`)
 
 1. Add `dbt-asdl` to `[dependencies]` and `[build-dependencies]` in `Cargo.toml`:
@@ -29,7 +37,7 @@ The C++ runtime header (`include/dbt_asdl/flat_runtime.hpp`) wraps `*mut FlatTre
 dbt-asdl = "2.0"
 
 [build-dependencies]
-dbt-asdl = "2.0"
+dbt-asdl = { version = "2.0", default-features = false, features = ["codegen"] }
 ```
 
 2. Call `dbt_asdl::codegen::rust::generate_trees` from `build.rs`:
@@ -157,7 +165,7 @@ fn inspect_flat_in_rust(sql: &str) {
 }
 ```
 
-To export a parser from a `cdylib`, use `dbt_asdl::export_sql_dialect!` with a `fn<'a>(&'a Arena, &'a str) -> Result<arena::FileRef<'a>, String>` function. On the host side, load the library with `dbt_asdl::Dialect::load`. Then call `dialect.parse(&sql)` for a borrowed `Tree<'src>`, or call `dialect.parse_owned(sql)` for a zero-copy `Tree<'static>`.
+To export a parser from a `cdylib`, use `dbt_asdl::export_sql_dialect!` with a `fn<'a>(&'a Arena, &'a str) -> Result<arena::FileRef<'a>, String>` function. On the host side, enable the `loader` feature and load the library with `dbt_asdl::Dialect::load`. Then call `dialect.parse(&sql)` for a borrowed `Tree<'src>`, or call `dialect.parse_owned(sql)` for a zero-copy `Tree<'static>`.
 
 ## C++ Build
 
@@ -173,7 +181,7 @@ dbt-asdl = "2.0"
 
 [build-dependencies]
 cc = "1"
-dbt-asdl = "2.0"
+dbt-asdl = { version = "2.0", default-features = false, features = ["codegen"] }
 ```
 
 2. Generate the Rust AST, the flat Rust ABI, the C++ runtime header, and the flat C++ header in `build.rs`:
@@ -210,7 +218,7 @@ fn main() {
 
 When CMake or another C++ build system drives the build, use the `dbt-asdl` CLI and the `dbt_asdl::dbt_asdl` CMake target.
 
-1. Emit the C++ runtime header and the generated AST header with the `dbt-asdl` CLI:
+1. Build or install the CLI with `--features codegen`. Then emit the C++ runtime header and the generated AST header:
 
 ```sh
 dbt-asdl --emit-cpp-runtime build/generated/include
@@ -306,7 +314,7 @@ extern "C" int64_t inspect_tree(dbt_asdl::FlatTree* raw) {
 
 ## Development
 
-The C++ runtime header is `include/dbt_asdl/flat_runtime.hpp`. The C++ FFI test shim is `tests/flat_cpp.cpp`. Cargo compiles the shim through `build.rs` and the `cc` crate.
+The C++ runtime header is `include/dbt_asdl/flat_runtime.hpp`. The C++ FFI test shim is `tests/flat_cpp.cpp`. Cargo compiles the shim through `tests/integration/build.rs` and the `cc` crate.
 
 To give `clangd` the exact flags for the shim, generate a compilation database:
 
