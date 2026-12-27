@@ -48,8 +48,6 @@ mod sexpr;
 
 #[cfg(feature = "runtime")]
 pub use arena::{ARENA_LIST_INLINE_CAPACITY, Arena, ArenaList, ArenaStr, OptStr};
-#[cfg(feature = "codegen")]
-pub use flat::FLAT_RUNTIME_HPP;
 #[cfg(feature = "runtime")]
 pub use flat_runtime::*;
 #[cfg(feature = "runtime")]

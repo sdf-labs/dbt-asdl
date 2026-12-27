@@ -20,13 +20,15 @@ The flat C++ backend (`dbt_asdl::codegen::cpp::generate_flat`) writes one C++17 
 
 The C++ runtime header (`include/dbt_asdl/flat_runtime.hpp`) wraps `*mut FlatTree` in `dbt_asdl::Tree` and `dbt_asdl::TreeView` for untyped and typed tree traversal. `dbt_asdl::codegen::cpp::write_runtime_header` writes `<dbt_asdl/flat_runtime.hpp>` into an include directory for build scripts and SDK bundles.
 
-## Rust Build (`build.rs`)
+### Cargo Features
 
 `dbt-asdl` splits its runtime and code generator across three Cargo features:
 
 - `runtime` (default): `#[repr(C)]` arena AST primitives, `Sexpr`, and `FlatTree` runtime (`bumpalo` only).
 - `loader`: host-side `cdylib` dialect loader (`Dialect`, `LoadError`). Enables `runtime`.
 - `codegen`: ASDL parser (`schema`), Rust and C++ code generators (`codegen`), and the `dbt-asdl` CLI (`minijinja` and `serde`).
+
+## Rust Build (`build.rs`)
 
 1. Add `dbt-asdl` to `[dependencies]` and `[build-dependencies]` in `Cargo.toml`:
 

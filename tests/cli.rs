@@ -9,7 +9,10 @@ fn cpp_runtime_header_emission_via_api_and_cli() {
     let written = dbt_asdl::codegen::cpp::write_runtime_header(&api_include)
         .expect("write_runtime_header succeeds");
     assert_eq!(written, api_include.join("dbt_asdl/flat_runtime.hpp"));
-    assert_eq!(std::fs::read_to_string(&written).unwrap(), dbt_asdl::FLAT_RUNTIME_HPP);
+    assert_eq!(
+        std::fs::read_to_string(&written).unwrap(),
+        dbt_asdl::codegen::cpp::FLAT_RUNTIME_HPP
+    );
 
     let cli_include = base_dir.join("cli_include");
     let status = std::process::Command::new(env!("CARGO_BIN_EXE_dbt-asdl"))
@@ -19,7 +22,10 @@ fn cpp_runtime_header_emission_via_api_and_cli() {
         .expect("failed to run dbt-asdl CLI");
     assert!(status.success());
     let cli_header = cli_include.join("dbt_asdl/flat_runtime.hpp");
-    assert_eq!(std::fs::read_to_string(&cli_header).unwrap(), dbt_asdl::FLAT_RUNTIME_HPP);
+    assert_eq!(
+        std::fs::read_to_string(&cli_header).unwrap(),
+        dbt_asdl::codegen::cpp::FLAT_RUNTIME_HPP
+    );
 
     let asdl_path =
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mini_sql.asdl");

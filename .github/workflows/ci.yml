@@ -46,6 +46,7 @@ jobs:
           cargo check -p dbt-asdl --no-default-features --features loader
           cargo check -p dbt-asdl --no-default-features --features codegen
           cargo check -p dbt-asdl --all-features
+
   unittests:
     name: cargo test (${{ matrix.os }}, ${{ matrix.rust }})
     runs-on: ${{ matrix.os }}
@@ -80,3 +81,7 @@ jobs:
 
       - name: cargo test (doc)
         run: cargo test --workspace --doc --all-features
+
+      - name: cargo test (runtime only)
+        run: cargo test --workspace
+

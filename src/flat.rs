@@ -22,7 +22,7 @@ pub const FLAT_RUNTIME_HPP: &str = include_str!("../include/dbt_asdl/flat_runtim
 /// ));
 /// let header = dbt_asdl::codegen::cpp::write_runtime_header(&include_dir)?;
 /// assert_eq!(header, include_dir.join("dbt_asdl/flat_runtime.hpp"));
-/// assert_eq!(std::fs::read_to_string(&header)?, dbt_asdl::FLAT_RUNTIME_HPP);
+/// assert_eq!(std::fs::read_to_string(&header)?, dbt_asdl::codegen::cpp::FLAT_RUNTIME_HPP);
 /// std::fs::remove_dir_all(&include_dir)?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
