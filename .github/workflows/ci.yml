@@ -83,5 +83,4 @@ jobs:
         run: cargo test --workspace --doc --all-features
 
       - name: cargo test (runtime only)
-        run: cargo test --workspace
-
+        run: cargo test -p dbt-asdl --no-default-features --features runtime

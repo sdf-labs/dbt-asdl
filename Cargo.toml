@@ -38,9 +38,6 @@ serde = { version = "1", features = ["derive"], optional = true }
 [dev-dependencies]
 insta = "1.49.0"
 semver = "1.0.28"
-# Dummy dep to force run `codegen` and `loader` tests on bare `cargo test`,
-# which would otherwise be excluded by the feature gate:
-dbt-asdl = { path = ".", features = ["codegen", "loader"] }
 
 [lints.rust]
 missing_docs = "warn"
