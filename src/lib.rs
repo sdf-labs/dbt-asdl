@@ -1,13 +1,19 @@
-//! ASDL parser and code generator for SQL-like AST definitions.
+//! ASDL parser, code generator, and zero-copy AST runtime.
 //!
-//! This crate parses Abstract Syntax Description Language (ASDL) files and
-//! generates Abstract Syntax Tree (AST) source files for target languages.
+//! # Cargo features
+//!
+//! - `runtime` (default): `#[repr(C)]` arena AST primitives, `Sexpr`, and `FlatTree` runtime.
+//! - `loader`: host-side `cdylib` dialect loader (`Dialect`, `LoadError`). Enables `runtime`.
+//! - `codegen`: ASDL parser (`schema`), Rust/C++ AST generators (`codegen`), and the `dbt-asdl` CLI.
 //!
 //! # Examples
 //!
-//! Call [`codegen::rust::generate_trees`] or [`codegen::rust::generate_flat`] from a Cargo build script (`build.rs`):
+//! Enable the `codegen` feature in `[build-dependencies]` and call `codegen::rust::generate_trees`
+//! or `codegen::rust::generate_flat` from `build.rs`:
 //!
 //! ```no_run
+//! # #[cfg(feature = "codegen")]
+//! # fn main() {
 //! use std::env;
 //! use std::path::PathBuf;
 //!
@@ -20,21 +26,37 @@
 //!
 //! dbt_asdl::codegen::rust::generate_flat(&asdl_path, out_dir.join("gen_flat.rs"))
 //!     .expect("failed to generate flat Rust AST from sql.asdl");
+//! # }
+//! # #[cfg(not(feature = "codegen"))]
+//! # fn main() {}
 //! ```
 
+#[cfg(feature = "runtime")]
 mod arena;
+#[cfg(feature = "codegen")]
 pub(crate) mod asdl;
+#[cfg(feature = "codegen")]
 pub(crate) mod emission;
+#[cfg(feature = "codegen")]
 pub(crate) mod flat;
+#[cfg(feature = "runtime")]
 mod flat_runtime;
+#[cfg(feature = "codegen")]
 pub(crate) mod rust;
+#[cfg(feature = "runtime")]
 mod sexpr;
 
+#[cfg(feature = "runtime")]
 pub use arena::{ARENA_LIST_INLINE_CAPACITY, Arena, ArenaList, ArenaStr, OptStr};
+#[cfg(feature = "codegen")]
+pub use flat::FLAT_RUNTIME_HPP;
+#[cfg(feature = "runtime")]
 pub use flat_runtime::*;
+#[cfg(feature = "runtime")]
 pub use sexpr::{Sexpr, StringList, StringListIter};
 
 /// Read-only ASDL schema AST and parser API.
+#[cfg(feature = "codegen")]
 pub mod schema {
     pub use crate::asdl::{
         ASDLSyntaxError, BUILTIN_TYPES, Constructor, Field, Module, Product, Quantifier, Sum, Type,
@@ -43,11 +65,13 @@ pub mod schema {
 }
 
 /// Target-language AST code generators.
+#[cfg(feature = "codegen")]
 pub mod codegen {
     /// C++ AST code generation and runtime header emission for flat AST consumers.
     pub mod cpp {
-        pub use crate::flat::generate_cpp_flat as generate_flat;
-        pub use crate::flat_runtime::write_runtime_header;
+        pub use crate::flat::{
+            FLAT_RUNTIME_HPP, generate_cpp_flat as generate_flat, write_runtime_header,
+        };
     }
 
     /// Rust AST code generation and layout inspection from ASDL specifications.
@@ -60,7 +84,7 @@ pub mod codegen {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "codegen"))]
 mod tests {
     use crate::asdl::*;
     use crate::codegen::rust::{generate_flat, generate_trees};

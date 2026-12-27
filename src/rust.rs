@@ -702,10 +702,10 @@ pub(crate) fn generate(mod_node: &Module, input_name: &str) -> Result<GeneratedR
 /// into the parent directory of `dst`:
 ///
 /// - `<stem>.rs`: shared types (fieldless enums and plain copyable structs).
-/// - `<stem>_arena.rs`: the `#[repr(C)]` arena-allocated tree backed by [`Arena`](crate::Arena).
+/// - `<stem>_arena.rs`: the `#[repr(C)]` arena-allocated tree backed by `Arena`.
 /// - `<stem>_owned.rs`: the self-owned tree, which uses `Box` links and standard `Vec` containers.
 /// - `<stem>_views.rs`: the read-only view API over both tree representations.
-/// - `<stem>_sexpr.rs`: the [`Sexpr`](crate::Sexpr) implementations for the generated AST types.
+/// - `<stem>_sexpr.rs`: the `Sexpr` implementations for the generated AST types.
 ///
 /// This function returns the paths of the five generated files.
 ///

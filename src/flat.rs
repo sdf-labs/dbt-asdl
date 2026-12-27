@@ -5,6 +5,35 @@ use std::path::{Path, PathBuf};
 use crate::asdl::{self, BUILTIN_TYPES, Constructor, Field, Module, Type, TypeKind};
 use crate::rust::{CodegenError, camel};
 
+/// The C++17 header source for the host-side `Tree` wrapper of `FlatTree`.
+pub const FLAT_RUNTIME_HPP: &str = include_str!("../include/dbt_asdl/flat_runtime.hpp");
+
+/// Writes `<include_dir>/dbt_asdl/flat_runtime.hpp` and returns the file path.
+///
+/// Pass `include_dir` to the C++ compiler include path so that C++ sources
+/// can use `#include <dbt_asdl/flat_runtime.hpp>`.
+///
+/// # Examples
+///
+/// ```
+/// let include_dir = std::env::temp_dir().join(format!(
+///     "dbt_asdl_cpp_doc_{}",
+///     std::process::id()
+/// ));
+/// let header = dbt_asdl::codegen::cpp::write_runtime_header(&include_dir)?;
+/// assert_eq!(header, include_dir.join("dbt_asdl/flat_runtime.hpp"));
+/// assert_eq!(std::fs::read_to_string(&header)?, dbt_asdl::FLAT_RUNTIME_HPP);
+/// std::fs::remove_dir_all(&include_dir)?;
+/// # Ok::<(), std::io::Error>(())
+/// ```
+pub fn write_runtime_header(include_dir: impl AsRef<Path>) -> std::io::Result<PathBuf> {
+    let sub_dir = include_dir.as_ref().join("dbt_asdl");
+    fs::create_dir_all(&sub_dir)?;
+    let header_path = sub_dir.join("flat_runtime.hpp");
+    fs::write(&header_path, FLAT_RUNTIME_HPP)?;
+    Ok(header_path)
+}
+
 pub(crate) fn fnv1a64(data: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for &b in data {
@@ -405,7 +434,7 @@ pub(crate) fn generate_flat_from_module(
 ///
 /// The generator reads the ASDL specification at `src` and writes `dst` (for example,
 /// `gen_flat.rs`). The generated file emits `ABI_VERSION`, `SCHEMA_HASH`, `SCHEMA`,
-/// `ty::*`, [`ArenaRoot`](crate::ArenaRoot) implementations, compound sum `*Tag` enums,
+/// `ty::*`, `ArenaRoot` implementations, compound sum `*Tag` enums,
 /// `@stable` safe projections, and `freeze_stable_layout()`.
 ///
 /// This function returns the path of the generated file.

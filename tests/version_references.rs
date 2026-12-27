@@ -3,7 +3,7 @@
 use semver::{Version, VersionReq};
 
 const README: &str = include_str!("../README.md");
-const SNIPPET_PREFIX: &str = "dbt-asdl = \"";
+const SNIPPET_PREFIXES: &[&str] = &["dbt-asdl = \"", "dbt-asdl = { version = \""];
 
 #[test]
 fn readme_dependency_snippets_accept_the_crate_version() {
@@ -11,7 +11,10 @@ fn readme_dependency_snippets_accept_the_crate_version() {
     let mut snippets = 0;
 
     for line in README.lines() {
-        let Some((_, rest)) = line.split_once(SNIPPET_PREFIX) else {
+        let Some(rest) = SNIPPET_PREFIXES
+            .iter()
+            .find_map(|p| line.split_once(p).map(|(_, r)| r))
+        else {
             continue;
         };
         let requirement = rest
@@ -34,5 +37,5 @@ fn readme_dependency_snippets_accept_the_crate_version() {
         snippets += 1;
     }
 
-    assert!(snippets > 0, "no `{SNIPPET_PREFIX}...\"` snippets found in README.md");
+    assert!(snippets > 0, "no `dbt-asdl` dependency snippets found in README.md");
 }
