@@ -5,6 +5,40 @@ use std::path::{Path, PathBuf};
 use crate::asdl::{self, BUILTIN_TYPES, Constructor, Field, Module, Type, TypeKind};
 use crate::rust::{CodegenError, camel};
 
+/// C99/C11 and C++17 header source for the `dbt-asdl` C ABI v3 runtime.
+pub const ASDL_H: &str = include_str!("../include/dbt_asdl/asdl.h");
+
+/// Writes `<include_dir>/dbt_asdl/asdl.h` and returns the file path.
+///
+/// Pass `include_dir` to the C or C++ compiler include path so that callers
+/// can use `#include <dbt_asdl/asdl.h>`.
+///
+/// # Errors
+///
+/// If the function cannot create the directory or write the header file,
+/// it returns an I/O error.
+///
+/// # Examples
+///
+/// ```
+/// let include_dir = std::env::temp_dir().join(format!(
+///     "dbt_asdl_c_doc_{}",
+///     std::process::id()
+/// ));
+/// let header = dbt_asdl::codegen::c::write_runtime_header(&include_dir)?;
+/// assert_eq!(header, include_dir.join("dbt_asdl/asdl.h"));
+/// assert_eq!(std::fs::read_to_string(&header)?, dbt_asdl::codegen::c::ASDL_H);
+/// std::fs::remove_dir_all(&include_dir)?;
+/// # Ok::<(), std::io::Error>(())
+/// ```
+pub fn write_c_runtime_header(include_dir: impl AsRef<Path>) -> std::io::Result<PathBuf> {
+    let sub_dir = include_dir.as_ref().join("dbt_asdl");
+    fs::create_dir_all(&sub_dir)?;
+    let header_path = sub_dir.join("asdl.h");
+    fs::write(&header_path, ASDL_H)?;
+    Ok(header_path)
+}
+
 /// The C++17 header source for the host-side `Tree` wrapper of `FlatTree`.
 pub const FLAT_RUNTIME_HPP: &str = include_str!("../include/dbt_asdl/flat_runtime.hpp");
 

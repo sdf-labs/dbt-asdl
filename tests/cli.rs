@@ -47,3 +47,27 @@ fn cpp_runtime_header_emission_via_api_and_cli() {
 
     let _ = std::fs::remove_dir_all(&base_dir);
 }
+
+#[test]
+fn c_runtime_header_emission_via_api_and_cli() {
+    let base_dir = std::env::temp_dir().join(format!("dbt_asdl_c_emit_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base_dir);
+
+    let api_include = base_dir.join("api_include");
+    let written = dbt_asdl::codegen::c::write_runtime_header(&api_include)
+        .expect("write_runtime_header succeeds");
+    assert_eq!(written, api_include.join("dbt_asdl/asdl.h"));
+    assert_eq!(std::fs::read_to_string(&written).unwrap(), dbt_asdl::codegen::c::ASDL_H);
+
+    let cli_include = base_dir.join("cli_include");
+    let status = std::process::Command::new(env!("CARGO_BIN_EXE_dbt-asdl"))
+        .arg("--emit-c-runtime")
+        .arg(&cli_include)
+        .status()
+        .expect("failed to run dbt-asdl --emit-c-runtime");
+    assert!(status.success());
+    let cli_header = cli_include.join("dbt_asdl/asdl.h");
+    assert_eq!(std::fs::read_to_string(&cli_header).unwrap(), dbt_asdl::codegen::c::ASDL_H);
+
+    let _ = std::fs::remove_dir_all(&base_dir);
+}

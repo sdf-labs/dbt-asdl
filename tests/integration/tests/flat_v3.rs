@@ -3,8 +3,9 @@
 #![allow(missing_docs, dead_code)]
 
 use dbt_asdl::{
-    Arena, ArenaStr, Dialect, DialectBundle, OptBool, OptByte, OptEnum, OptInt, OptLong,
-    ParseOptions, ParseStatus, RUNTIME_ABI_VERSION, Tree, Value, arena_list, validate_schema,
+    Arena, ArenaStr, AsdlLocation, AsdlSpan, Diagnostic, Dialect, DialectBundle, OptBool, OptByte,
+    OptEnum, OptInt, OptLong, ParseOptions, ParseOutput, ParseStatus, RUNTIME_ABI_VERSION, Tree,
+    Value, arena_list, validate_schema,
 };
 
 mod shared {
@@ -116,12 +117,62 @@ fn parse_mini<'a>(arena: &'a Arena, sql: &'a str) -> Result<arena::FileRef<'a>, 
     Ok(file)
 }
 
+fn parse_mini_rich<'a>(arena: &'a Arena, sql: &'a str) -> ParseOutput<'a, arena::FileRef<'a>> {
+    let trimmed = sql.trim();
+    let span = AsdlSpan::new(
+        AsdlLocation::new(OptInt::some(1), OptInt::some(0), OptLong::some(0)),
+        AsdlLocation::new(
+            OptInt::some(1),
+            OptInt::some(sql.len() as i32),
+            OptLong::some(sql.len() as i64),
+        ),
+    );
+    match trimmed {
+        "warn" => {
+            let root = parse_mini(arena, "db SELECT 1").expect("valid mini tree");
+            ParseOutput::with_warnings(
+                root,
+                vec![
+                    Diagnostic::warning("deprecated cast syntax")
+                        .with_span(span)
+                        .with_code(1001),
+                    Diagnostic::note("prefer explicit type width"),
+                ],
+            )
+        }
+        "partial" => {
+            let root = parse_mini(arena, "db SELECT 1").expect("valid mini tree");
+            ParseOutput::partial(
+                root,
+                Diagnostic::error("recovered syntax error")
+                    .with_span(span)
+                    .with_code(2001),
+            )
+        }
+        "multi_err" => ParseOutput::error(vec![
+            Diagnostic::error("unexpected token")
+                .with_span(span)
+                .with_code(3001),
+            Diagnostic::error("unterminated expression").with_code(3002),
+        ]),
+        "big" => {
+            let _ = arena.alloc_slice_copy(&[0_u8; 8192]);
+            let root = parse_mini(arena, "db SELECT 1").expect("valid mini tree");
+            ParseOutput::ok(root)
+        }
+        _ => match parse_mini(arena, sql) {
+            Ok(root) => ParseOutput::ok(root),
+            Err(err) => ParseOutput::error(err),
+        },
+    }
+}
+
 mod exported_mini {
     use super::gen_flat::SCHEMA;
-    use super::parse_mini;
+    use super::parse_mini_rich;
 
-    dbt_asdl::export_sql_dialect!(sql_dialect_mini_inproc, "mini_inproc", "3.0.0", parse_mini);
-    dbt_asdl::export_sql_dialect!(sql_dialect_mini_alias, "mini_alias", "3.0.1", parse_mini);
+    dbt_asdl::export_sql_dialect!(sql_dialect_mini_inproc, "mini_inproc", "3.0.0", parse_mini_rich);
+    dbt_asdl::export_sql_dialect!(sql_dialect_mini_alias, "mini_alias", "3.0.1", parse_mini_rich);
     dbt_asdl::export_sql_dialects!(
         sql_dialects_inproc,
         [sql_dialect_mini_inproc, sql_dialect_mini_alias]
@@ -561,4 +612,59 @@ fn cpp_shim_inspects_and_walks_v3_arena_tree() {
     assert_eq!(unsafe { cpp_inspect_borrowed_const_tree(owned_tree.as_raw()) }, 0);
     assert_eq!(unsafe { cpp_test_schema_drift_guards(owned_tree.as_raw()) }, 0);
     assert_eq!(owned_tree.to_sexpr(), expected_sexpr);
+}
+
+#[repr(C)]
+#[derive(Debug, Default, PartialEq, Eq)]
+struct CWalkSummary {
+    node_count: u32,
+    ident_part_count: u32,
+    number_sum: i64,
+    binary_op_count: u32,
+    cast_count: u32,
+    when_then_count: u32,
+    note_count: u32,
+    location_index_sum: i64,
+    cast_flag_sum: i64,
+    cast_op_count: u32,
+    attr_field_count: u32,
+    simple_sum_resolved_count: u32,
+}
+
+unsafe extern "C" {
+    fn c_test_layout_and_constants() -> i32;
+    fn c_test_schema_reflection(
+        schema: *const dbt_asdl::FlatSchema,
+        expected_abi_version: u32,
+    ) -> i32;
+    fn c_walk_and_summarize(tree: *const dbt_asdl::FlatTree, out: *mut CWalkSummary) -> i32;
+    fn c_test_bundle_and_parse_modes(bundle: *const dbt_asdl::FlatDialectBundle) -> i32;
+}
+
+#[test]
+fn c11_shim_validates_reflects_walks_and_parses_v3_abi() {
+    assert_eq!(unsafe { c_test_layout_and_constants() }, 0);
+    assert_eq!(unsafe { c_test_schema_reflection(&gen_flat::SCHEMA, gen_flat::ABI_VERSION) }, 0);
+
+    let sql = "db SELECT 1";
+    let tree = Tree::try_build::<arena::File<'_>, String>(sql, parse_mini)
+        .expect("Tree::try_build succeeds");
+    let mut summary = CWalkSummary::default();
+    let rc = unsafe { c_walk_and_summarize(tree.as_raw(), &mut summary) };
+    assert_eq!(rc, 0, "c_walk_and_summarize failed with code {rc}");
+    assert_eq!(summary.ident_part_count, 12);
+    assert_eq!(summary.number_sum, 84);
+    assert_eq!(summary.binary_op_count, 1);
+    assert_eq!(summary.cast_count, 2);
+    assert_eq!(summary.when_then_count, 2);
+    assert_eq!(summary.note_count, 2);
+    assert_eq!(summary.cast_flag_sum, 100);
+    assert_eq!(summary.cast_op_count, 2);
+    assert!(summary.node_count > 20);
+    assert!(summary.attr_field_count > 10);
+    assert_eq!(summary.simple_sum_resolved_count, 4);
+
+    let bundle_ptr = exported_mini::sql_dialects_inproc();
+    let rc = unsafe { c_test_bundle_and_parse_modes(bundle_ptr) };
+    assert_eq!(rc, 0, "c_test_bundle_and_parse_modes failed with code {rc}");
 }
