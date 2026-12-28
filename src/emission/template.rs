@@ -67,7 +67,6 @@ fn configure_environment(env: &mut Environment<'_>) {
     env.set_keep_trailing_newline(true);
     env.set_undefined_behavior(UndefinedBehavior::Strict);
     env.add_filter("hex64", hex64_filter);
-    env.add_filter("opt_u16", opt_u16_filter);
     env.add_filter("schema_bytes", schema_bytes_filter);
     env.add_filter("indent_block", indent_block_filter);
 }
@@ -96,10 +95,6 @@ pub(crate) fn render<T: Serialize>(kind: TemplateKind, ctx: &T) -> Result<String
 
 fn hex64_filter(value: u64) -> String {
     format!("0x{value:016x}")
-}
-
-fn opt_u16_filter(value: Option<u16>) -> String {
-    value.map_or_else(|| "dbt_asdl::NONE_U16".to_string(), |v| v.to_string())
 }
 
 fn schema_bytes_filter(bytes: &str) -> String {

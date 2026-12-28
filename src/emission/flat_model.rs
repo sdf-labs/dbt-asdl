@@ -5,6 +5,8 @@ pub(crate) struct FlatRustFileContext {
     pub(crate) input_name: String,
     pub(crate) abi_version: u32,
     pub(crate) schema_hash: u64,
+    pub(crate) module_name_off: u16,
+    pub(crate) module_name_len: u16,
     pub(crate) tag_enums: Vec<FlatTagEnumModel>,
     pub(crate) arena_roots: Vec<FlatArenaRootModel>,
     pub(crate) has_stable: bool,
@@ -150,8 +152,9 @@ pub(crate) struct FlatSchemaFieldModel {
     pub(crate) name_len: u16,
     pub(crate) owner: String,
     pub(crate) rust_field: String,
-    pub(crate) type_index: Option<u16>,
+    pub(crate) type_index: u16,
     pub(crate) enc: &'static str,
+    pub(crate) is_attr: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -173,6 +176,7 @@ pub(crate) struct FlatSchemaTypeModel {
     pub(crate) enc: &'static str,
     pub(crate) record_size_expr: String,
     pub(crate) record_align_expr: String,
+    pub(crate) stable: bool,
     pub(crate) ctor_off: usize,
     pub(crate) ctor_count: usize,
     pub(crate) field_off: u16,

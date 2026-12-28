@@ -3,8 +3,8 @@
 #![allow(missing_docs, dead_code)]
 
 use dbt_asdl::{
-    Arena, ArenaStr, Dialect, OptBool, OptByte, OptEnum, OptInt, OptLong, RUNTIME_ABI_VERSION,
-    Tree, Value, arena_list, validate_schema,
+    Arena, ArenaStr, Dialect, DialectBundle, OptBool, OptByte, OptEnum, OptInt, OptLong,
+    ParseOptions, ParseStatus, RUNTIME_ABI_VERSION, Tree, Value, arena_list, validate_schema,
 };
 
 mod shared {
@@ -122,6 +122,10 @@ mod exported_mini {
 
     dbt_asdl::export_sql_dialect!(sql_dialect_mini_inproc, "mini_inproc", "3.0.0", parse_mini);
     dbt_asdl::export_sql_dialect!(sql_dialect_mini_alias, "mini_alias", "3.0.1", parse_mini);
+    dbt_asdl::export_sql_dialects!(
+        sql_dialects_inproc,
+        [sql_dialect_mini_inproc, sql_dialect_mini_alias]
+    );
 }
 
 #[test]
@@ -139,6 +143,26 @@ fn generated_schema_validates_and_roundtrips_via_tree_and_dialect() {
     assert_eq!(tree.runtime_abi_version(), RUNTIME_ABI_VERSION);
     assert_eq!(tree.abi_version(), gen_flat::ABI_VERSION);
     assert_eq!(tree.schema_hash(), gen_flat::SCHEMA_HASH);
+    assert_eq!(tree.module_name(), "MiniSql");
+    let schema = tree.schema();
+    let types = unsafe { std::slice::from_raw_parts(schema.types, schema.type_count as usize) };
+    assert!(types[gen_flat::ty::DATA_TYPE as usize].is_stable());
+    assert!(types[gen_flat::ty::WHEN_THEN as usize].is_stable());
+    assert!(!types[gen_flat::ty::EXPR as usize].is_stable());
+    assert!(!types[gen_flat::ty::STRING as usize].is_stable());
+
+    let code_loc_fields = {
+        let t = &types[gen_flat::ty::CODE_LOCATION as usize];
+        unsafe {
+            std::slice::from_raw_parts(
+                schema.fields.add(t.field_off as usize),
+                t.field_count as usize,
+            )
+        }
+    };
+    assert_eq!(code_loc_fields[0].type_index, gen_flat::ty::INT);
+    assert_eq!(code_loc_fields[2].type_index, gen_flat::ty::LONG);
+    assert!(!code_loc_fields[0].is_attr());
 
     let fast_root: arena::FileRef<'_> = tree
         .as_root::<arena::File<'_>>()
@@ -177,6 +201,14 @@ fn generated_schema_validates_and_roundtrips_via_tree_and_dialect() {
         panic!("expected data_type node");
     };
     let dt0 = to0.as_data_type().expect("@stable data_type");
+    let dt0_fields = to0.fields();
+    assert!(dt0_fields[0].is_attr());
+    assert!(dt0_fields[1].is_attr());
+    assert_eq!(dt0_fields[1].type_index, gen_flat::ty::BOOL);
+    assert!(!dt0_fields[2].is_attr());
+    assert_eq!(dt0_fields[2].type_index, gen_flat::ty::BOOL);
+    assert!(!dt0_fields[3].is_attr());
+    assert_eq!(dt0_fields[3].type_index, gen_flat::ty::BYTE);
     assert_eq!(dt0.tag(), Some(DataTypeTag::Int));
     let dt0_int: &arena::data_type::Int = dt0.as_int().expect("direct arena::data_type::Int");
     assert!(dt0_int.nullable);
@@ -204,6 +236,10 @@ fn generated_schema_validates_and_roundtrips_via_tree_and_dialect() {
     let Some(Value::Node(left_ident)) = when_node.field("left") else {
         panic!("expected Identifier node");
     };
+    let ident_parts_field = &left_ident.fields()[1];
+    assert_eq!(ident_parts_field.type_index, gen_flat::ty::IDENTIFIER);
+    assert!(!ident_parts_field.is_attr());
+    assert!(left_ident.fields()[0].is_attr());
     let Some(Value::Seq(parts)) = left_ident.field("parts") else {
         panic!("expected parts seq");
     };
@@ -252,14 +288,49 @@ fn generated_schema_validates_and_roundtrips_via_tree_and_dialect() {
     let s_ptr = s.as_ptr() as usize;
     assert!(s_ptr >= owned_start && s_ptr + s.len() <= owned_end);
 
-    assert_eq!(dialect.parse("   ").err().as_deref(), Some("empty input"));
-    assert_eq!(dialect.parse("panic").err().as_deref(), Some("panic in parse"));
+    let empty_err = dialect.parse("   ").expect_err("empty input must fail");
+    assert_eq!(empty_err.status(), ParseStatus::Error);
+    assert_eq!(empty_err.message(), "empty input");
+    let panic_err = dialect.parse("panic").expect_err("panic must be caught");
+    assert_eq!(panic_err.status(), ParseStatus::Panic);
+    assert_eq!(panic_err.message(), "panic in parse");
 
-    let alias_desc = unsafe { &*exported_mini::sql_dialect_mini_alias() };
-    let alias_dialect = unsafe { Dialect::from_descriptor(alias_desc, gen_flat::ABI_VERSION) }
-        .expect("second dialect in same module validates");
+    let bundle_raw = unsafe { &*exported_mini::sql_dialects_inproc() };
+    let bundle = unsafe { DialectBundle::from_raw(bundle_raw) }.expect("valid inproc bundle");
+    assert_eq!(bundle.len(), 2);
+    let alias_dialect = bundle
+        .lookup("mini_alias", gen_flat::ABI_VERSION)
+        .expect("bundle lookup validates alias dialect");
     assert_eq!(alias_dialect.name(), "mini_alias");
+    assert_eq!(alias_dialect.module_name(), "MiniSql");
 
+    let copied_tree: Tree<'static> = {
+        let ephemeral = String::from("db SELECT 4");
+        let ep_start = ephemeral.as_ptr() as usize;
+        let ep_end = ep_start + ephemeral.len();
+        let t = dialect.parse_copy(&ephemeral).expect("parse_copy succeeds");
+        assert!(t.has_copied_input());
+        let root_ref = t.as_root::<arena::File<'_>>().expect("exact cast");
+        let arena::Expr::Cast(c1) = root_ref.exprs[1] else {
+            panic!("expected Cast");
+        };
+        let arena::Expr::Identifier(id) = c1.e else {
+            panic!("expected Identifier");
+        };
+        let ptr = id.parts[0].as_str().as_ptr() as usize;
+        assert!(ptr < ep_start || ptr >= ep_end);
+        t
+    };
+    let copied_raw = copied_tree
+        .into_raw()
+        .expect("copied-input static tree converts to raw");
+    let adopted_copied = unsafe { Tree::<'static>::from_raw(copied_raw) }.unwrap();
+    assert_eq!(adopted_copied.to_sexpr(), tree.to_sexpr());
+
+    let limited = dialect.parse_with_options(&sql, ParseOptions::new().with_max_arena_bytes(64));
+    assert_eq!(limited.status(), ParseStatus::AllocLimit);
+    assert!(!limited.has_root());
+    assert_eq!(limited.diagnostics().len(), 1);
     let raw_borrowed = Tree::try_build::<arena::File<'_>, String>(&sql, parse_mini)
         .expect("borrowed build succeeds");
     assert!(!raw_borrowed.as_raw().is_null());

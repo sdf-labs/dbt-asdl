@@ -2,7 +2,10 @@
 
 #![allow(missing_docs, dead_code)]
 
-use dbt_asdl::{Arena, ArenaStr, OptBool, OptByte, OptEnum, OptInt, OptLong, arena_list};
+use dbt_asdl::{
+    Arena, ArenaStr, AsdlLocation, AsdlSpan, Diagnostic, OptBool, OptByte, OptEnum, OptInt,
+    OptLong, ParseOutput, arena_list,
+};
 
 mod shared {
     include!(concat!(env!("OUT_DIR"), "/gen.rs"));
@@ -193,19 +196,52 @@ fn build_owned_file() -> owned::File {
     }
 }
 
-fn parse<'a>(arena: &'a Arena, sql: &'a str) -> Result<arena::FileRef<'a>, String> {
+fn parse<'a>(arena: &'a Arena, sql: &'a str) -> ParseOutput<'a, arena::FileRef<'a>> {
     let trimmed = sql.trim();
     if trimmed.is_empty() {
-        return Err("empty input".to_string());
+        return ParseOutput::error("empty input");
     }
+    let span = AsdlSpan::new(
+        AsdlLocation::new(OptInt::some(1), OptInt::some(0), OptLong::some(0)),
+        AsdlLocation::new(
+            OptInt::some(1),
+            OptInt::some(sql.len() as i32),
+            OptLong::some(sql.len() as i64),
+        ),
+    );
     match trimmed {
         "panic" => panic!("deliberate panic inside dialect cdylib"),
-        "owned" => Ok(build_owned_file().to_arena(arena)),
+        "owned" => ParseOutput::ok(build_owned_file().to_arena(arena)),
+        "warn" => ParseOutput::with_warnings(
+            build_arena_file(arena, "db"),
+            vec![
+                Diagnostic::warning("deprecated cast syntax")
+                    .with_span(span)
+                    .with_code(1001),
+                Diagnostic::note("prefer explicit type width"),
+            ],
+        ),
+        "partial" => ParseOutput::partial(
+            build_arena_file(arena, "db"),
+            Diagnostic::error("recovered syntax error")
+                .with_span(span)
+                .with_code(2001),
+        ),
+        "multi_err" => ParseOutput::error(vec![
+            Diagnostic::error("unexpected token")
+                .with_span(span)
+                .with_code(3001),
+            Diagnostic::error("unterminated expression").with_code(3002),
+        ]),
+        "big" => {
+            let _ = arena.alloc_slice_copy(&[0_u8; 8192]);
+            ParseOutput::ok(build_arena_file(arena, "db"))
+        }
         _ if trimmed.starts_with("db ") || trimmed.starts_with("catalog ") => {
             let first_tok = sql.split_whitespace().next().unwrap_or("");
-            Ok(build_arena_file(arena, first_tok))
+            ParseOutput::ok(build_arena_file(arena, first_tok))
         }
-        other => Err(format!("unsupported query mode: {other}")),
+        other => ParseOutput::error(format!("unsupported query mode: {other}")),
     }
 }
 
@@ -328,3 +364,12 @@ mod v2_dialect {
 
     dbt_asdl::export_sql_dialect!(sql_dialect_v2, "v2", "0.2.0", parse);
 }
+
+dbt_asdl::export_sql_dialects!(
+    sql_dialects,
+    [
+        sql_dialect_mini,
+        legacy_dialect::sql_dialect_legacy,
+        v2_dialect::sql_dialect_v2,
+    ]
+);

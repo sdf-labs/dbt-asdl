@@ -313,8 +313,9 @@ static FIELDS: &[dbt_asdl::FlatFieldInfo] = &[
     dbt_asdl::FlatFieldInfo {
         name: dbt_asdl::FlatName { off: {{ row.name_off }}, len: {{ row.name_len }} },
         offset: std::mem::offset_of!({{ row.owner }}, {{ row.rust_field }}) as u16,
-        type_index: {{ row.type_index | opt_u16 }},
+        type_index: {{ row.type_index }},
         enc: dbt_asdl::FlatEnc::{{ row.enc }} as u8,
+        flags: {% if row.is_attr %}dbt_asdl::FIELD_FLAG_ATTR{% else %}0{% endif %},
     },
     {% endfor %}
 ];
@@ -340,6 +341,7 @@ static TYPES: &[dbt_asdl::FlatTypeInfo] = &[
         enc: dbt_asdl::FlatEnc::{{ row.enc }} as u8,
         record_size: {{ row.record_size_expr }},
         record_align: {{ row.record_align_expr }},
+        flags: {% if row.stable %}dbt_asdl::TYPE_FLAG_STABLE{% else %}0{% endif %},
         ctor_off: {{ row.ctor_off }},
         ctor_count: {{ row.ctor_count }},
         field_off: {{ row.field_off }},
@@ -357,6 +359,8 @@ pub static SCHEMA: dbt_asdl::FlatSchema = dbt_asdl::FlatSchema {
     type_count: TYPES.len() as u16,
     ctor_count: CTORS.len() as u16,
     field_count: FIELDS.len() as u16,
+    module_name: dbt_asdl::FlatName { off: {{ module_name_off }}, len: {{ module_name_len }} },
+    flags: 0,
     strings: SCHEMA_STRINGS.as_ptr(),
     types: TYPES.as_ptr(),
     ctors: CTORS.as_ptr(),

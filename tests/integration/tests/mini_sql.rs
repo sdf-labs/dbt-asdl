@@ -576,7 +576,9 @@ fn assert_slice_within(slice: &str, buf_start: usize, buf_end: usize) {
 
 #[test]
 fn flat_abi_loads_cdylib_and_exercises_tree_across_boundary() {
-    use dbt_asdl::{Dialect, LoadError, Value};
+    use dbt_asdl::{
+        DiagnosticSeverity, Dialect, DialectBundle, LoadError, ParseOptions, ParseStatus, Value,
+    };
     use gen_flat::{DataTypeTag, StableNodeExt};
 
     let dylib_path = mini_sql_dialect_cdylib();
@@ -602,19 +604,107 @@ fn flat_abi_loads_cdylib_and_exercises_tree_across_boundary() {
     assert_eq!(dialect.runtime_abi_version(), dbt_asdl::RUNTIME_ABI_VERSION);
     assert_eq!(dialect.abi_version(), gen_flat::ABI_VERSION);
     assert_eq!(dialect.schema_hash(), gen_flat::SCHEMA_HASH);
+    assert_eq!(dialect.module_name(), "MiniSql");
+
+    let bundle = unsafe { DialectBundle::load(&dylib_path, "sql_dialects") }
+        .expect("load dialect bundle from cdylib");
+    assert_eq!(bundle.runtime_abi_version(), dbt_asdl::RUNTIME_ABI_VERSION);
+    assert_eq!(bundle.len(), 3);
+    let bundle_names: Vec<&str> = bundle.descriptors().into_iter().map(|d| d.name()).collect();
+    assert_eq!(bundle_names, ["mini", "legacy", "v2"]);
+    assert!(matches!(
+        bundle.lookup("nosuch", gen_flat::ABI_VERSION),
+        Err(LoadError::MissingSymbol(_))
+    ));
+    let bundled_mini = bundle
+        .lookup("mini", gen_flat::ABI_VERSION)
+        .expect("bundle lookup returns validated mini dialect");
+    assert_eq!(bundled_mini.schema_hash(), dialect.schema_hash());
 
     match dialect.parse("") {
-        Err(e) => assert_eq!(e, "empty input"),
+        Err(e) => {
+            assert_eq!(e.status(), ParseStatus::Error);
+            assert_eq!(e.message(), "empty input");
+        }
         Ok(_) => panic!("expected empty input error"),
     }
     match dialect.parse("bogus") {
-        Err(e) => assert_eq!(e, "unsupported query mode: bogus"),
+        Err(e) => {
+            assert_eq!(e.status(), ParseStatus::Error);
+            assert_eq!(e.message(), "unsupported query mode: bogus");
+        }
         Ok(_) => panic!("expected unsupported query mode error"),
     }
     match dialect.parse("panic") {
-        Err(e) => assert_eq!(e, "panic in parse"),
+        Err(e) => {
+            assert_eq!(e.status(), ParseStatus::Panic);
+            assert_eq!(e.message(), "panic in parse");
+        }
         Ok(_) => panic!("expected panic in parse error"),
     }
+
+    let warn_tree = dialect.parse("warn").expect("warnings still succeed");
+    assert_eq!(warn_tree.status(), ParseStatus::Ok);
+    assert!(warn_tree.has_root());
+    assert_eq!(warn_tree.diagnostics().len(), 2);
+    let wd0 = warn_tree.diagnostics().get(0).unwrap();
+    assert_eq!(wd0.severity(), DiagnosticSeverity::Warning);
+    assert_eq!(wd0.code(), 1001);
+    assert_eq!(wd0.message(), "deprecated cast syntax");
+    assert_eq!(wd0.span().start.lineno.get(), Some(1));
+    assert_eq!(wd0.span().end.col_offset.get(), Some(4));
+    let wd1 = warn_tree.diagnostics().get(1).unwrap();
+    assert_eq!(wd1.severity(), DiagnosticSeverity::Note);
+    assert_eq!(wd1.message(), "prefer explicit type width");
+
+    let partial_err = dialect
+        .parse("partial")
+        .expect_err("fallible parse rejects error-recovered partial trees");
+    assert_eq!(partial_err.status(), ParseStatus::Error);
+    assert_eq!(partial_err.message(), "recovered syntax error");
+    let partial_tree = dialect.parse_with_options("partial", ParseOptions::new());
+    assert_eq!(partial_tree.status(), ParseStatus::Error);
+    assert!(partial_tree.has_root());
+    assert_eq!(partial_tree.diagnostics().len(), 1);
+    assert_eq!(partial_tree.diagnostics().get(0).unwrap().code(), 2001);
+    assert_eq!(partial_tree.root().type_name(), "file");
+
+    let multi_err = dialect.parse("multi_err").expect_err("multi_err fails");
+    assert_eq!(multi_err.status(), ParseStatus::Error);
+    assert_eq!(multi_err.diagnostics().len(), 2);
+    assert_eq!(multi_err.diagnostics()[0].code, 3001);
+    assert_eq!(multi_err.diagnostics()[1].code, 3002);
+
+    let alloc_tree =
+        dialect.parse_with_options("big", ParseOptions::new().with_max_arena_bytes(512));
+    assert_eq!(alloc_tree.status(), ParseStatus::AllocLimit);
+    assert!(!alloc_tree.has_root());
+    assert_eq!(alloc_tree.diagnostics().len(), 1);
+
+    let copied_tree: Tree<'static> = {
+        let ephemeral = String::from("db SELECT 9");
+        let ep_start = ephemeral.as_ptr() as usize;
+        let ep_end = ep_start + ephemeral.len();
+        let t = dialect
+            .parse_copy(&ephemeral)
+            .expect("cdylib parse_copy succeeds");
+        assert!(t.has_copied_input());
+        let root_ref = t.as_root::<arena::File<'_>>().expect("exact cast");
+        if let arena::Expr::Cast(c1) = root_ref.exprs[1]
+            && let arena::Expr::Identifier(id) = c1.e
+        {
+            let ptr = id.parts[0].as_str().as_ptr() as usize;
+            assert!(ptr < ep_start || ptr >= ep_end);
+        } else {
+            panic!("expected Cast(Identifier)");
+        }
+        t
+    };
+    let copied_raw = copied_tree
+        .into_raw()
+        .expect("cdylib parse_copy static tree converts to raw");
+    let adopted_copied = unsafe { Tree::<'static>::from_raw(copied_raw) }.unwrap();
+    assert_eq!(adopted_copied.root().type_name(), "file");
     assert!(matches!(
         unsafe { Tree::from_raw(std::ptr::null_mut()) },
         Err(dbt_asdl::AbiError::NullTree)
