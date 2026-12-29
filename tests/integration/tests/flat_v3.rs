@@ -3,9 +3,11 @@
 #![allow(missing_docs, dead_code)]
 
 use dbt_asdl::{
-    Arena, ArenaStr, AsdlLocation, AsdlSpan, Diagnostic, Dialect, DialectBundle, OptBool, OptByte,
-    OptEnum, OptInt, OptLong, ParseOptions, ParseOutput, ParseStatus, RUNTIME_ABI_VERSION, Tree,
-    Value, arena_list, validate_schema,
+    Arena, ArenaStr, AsdlExpectedField, AsdlExpectedType, AsdlLocation, AsdlSpan, AsdlStr,
+    Diagnostic, Dialect, DialectBundle, FlatCtorInfo, FlatEnc, FlatFieldInfo, FlatTypeInfo,
+    FlatTypeKind, LoadError, OptBool, OptByte, OptEnum, OptInt, OptLong, OptPortRef, ParseOptions,
+    ParseOutput, ParseStatus, PortTable, RUNTIME_ABI_VERSION, StableSpec, Tree, Value, arena_list,
+    resolve_type_names, validate_expected_types, validate_schema,
 };
 
 mod shared {
@@ -492,6 +494,10 @@ unsafe extern "C" {
     fn cpp_test_bundle_diagnostics_and_parse_modes(
         bundle: *const dbt_asdl::FlatDialectBundle,
     ) -> i32;
+    fn cpp_test_expected_types_and_port_binding(
+        exact_raw: *const dbt_asdl::FlatTree,
+        bundle: *const dbt_asdl::FlatDialectBundle,
+    ) -> i32;
 }
 
 #[test]
@@ -620,6 +626,9 @@ fn cpp_shim_inspects_and_walks_v3_arena_tree() {
     let bundle_ptr = exported_mini::sql_dialects_inproc();
     let rc = unsafe { cpp_test_bundle_diagnostics_and_parse_modes(bundle_ptr) };
     assert_eq!(rc, 0, "cpp_test_bundle_diagnostics_and_parse_modes failed with code {rc}");
+
+    let rc = unsafe { cpp_test_expected_types_and_port_binding(owned_tree.as_raw(), bundle_ptr) };
+    assert_eq!(rc, 0, "cpp_test_expected_types_and_port_binding failed with code {rc}");
 }
 
 #[repr(C)]
@@ -647,6 +656,13 @@ unsafe extern "C" {
     ) -> i32;
     fn c_walk_and_summarize(tree: *const dbt_asdl::FlatTree, out: *mut CWalkSummary) -> i32;
     fn c_test_bundle_and_parse_modes(bundle: *const dbt_asdl::FlatDialectBundle) -> i32;
+    fn c_test_expected_types_and_port_binding(
+        tree: *const dbt_asdl::FlatTree,
+        expected: *const dbt_asdl::AsdlExpectedType,
+        expected_count: usize,
+        port_names: *const dbt_asdl::AsdlStr,
+        port_count: usize,
+    ) -> i32;
 }
 
 #[test]
@@ -675,4 +691,267 @@ fn c11_shim_validates_reflects_walks_and_parses_v3_abi() {
     let bundle_ptr = exported_mini::sql_dialects_inproc();
     let rc = unsafe { c_test_bundle_and_parse_modes(bundle_ptr) };
     assert_eq!(rc, 0, "c_test_bundle_and_parse_modes failed with code {rc}");
+
+    let rc = unsafe {
+        c_test_expected_types_and_port_binding(
+            tree.as_raw(),
+            gen_flat::EXPECTED_TYPES.as_ptr(),
+            gen_flat::EXPECTED_TYPES.len(),
+            gen_flat::port::PORT_TYPE_NAMES.as_ptr(),
+            gen_flat::port::PORT_TYPE_NAMES.len(),
+        )
+    };
+    assert_eq!(rc, 0, "c_test_expected_types_and_port_binding failed with code {rc}");
+}
+
+#[test]
+fn expected_types_and_bound_port_resolution_reject_stable_drift() {
+    use gen_flat::StableNodeExt;
+
+    assert_eq!(gen_flat::port::PORT_COUNT, 1);
+    assert_eq!(gen_flat::port::Expr::INDEX, 0);
+    assert_eq!(gen_flat::EXPECTED_TYPES.len(), 5);
+
+    assert_eq!(
+        unsafe { validate_expected_types(&gen_flat::SCHEMA, gen_flat::EXPECTED_TYPES) },
+        Ok(())
+    );
+    let mut resolved_indices = [0u16; gen_flat::port::PORT_COUNT];
+    assert_eq!(
+        unsafe {
+            resolve_type_names(
+                &gen_flat::SCHEMA,
+                &gen_flat::port::PORT_TYPE_NAMES,
+                &mut resolved_indices,
+            )
+        },
+        Ok(())
+    );
+    assert_eq!(resolved_indices, [gen_flat::ty::EXPR]);
+
+    let descriptor = unsafe { &*exported_mini::sql_dialect_mini_inproc() };
+    let dialect = unsafe { Dialect::from_descriptor(descriptor, gen_flat::ABI_VERSION) }
+        .expect("in-process descriptor validates");
+    let ports = dialect
+        .bind(&gen_flat::STABLE_SPEC)
+        .expect("dialect.bind validates @stable subset and builds PortTable");
+    assert_eq!(ports.len(), 1);
+    assert!(!ports.is_empty());
+    assert_eq!(ports[gen_flat::port::Expr::INDEX], gen_flat::ty::EXPR);
+    assert_eq!(ports.type_index::<gen_flat::port::Expr>(), Some(gen_flat::ty::EXPR));
+    assert_eq!(ports.as_slice(), &[gen_flat::ty::EXPR]);
+    assert_eq!(ports.abi_version(), gen_flat::ABI_VERSION);
+    assert_eq!(ports.schema_hash(), gen_flat::SCHEMA_HASH);
+
+    let schema_ports =
+        unsafe { gen_flat::bind_schema(&gen_flat::SCHEMA) }.expect("bind_schema succeeds");
+    assert_eq!(schema_ports, ports);
+
+    let tree = dialect.parse("db SELECT 1").expect("parse succeeds");
+    let tree_ports = tree
+        .bind(&gen_flat::STABLE_SPEC)
+        .expect("tree.bind succeeds");
+    assert_eq!(tree_ports, ports);
+
+    let root = tree.root();
+    let Some(Value::Seq(exprs)) = root.field("exprs") else {
+        panic!("expected exprs");
+    };
+    let Some(Value::Node(cast0)) = exprs.get(0) else {
+        panic!("expected cast0");
+    };
+    let Some(Value::Node(case_node)) = cast0.field("e") else {
+        panic!("expected case");
+    };
+    let Some(Value::Seq(cases)) = case_node.field("cases") else {
+        panic!("expected cases");
+    };
+    let Some(Value::Node(wt0_node)) = cases.get(0) else {
+        panic!("expected wt0");
+    };
+    let wt0 = wt0_node.as_when_then().expect("@stable when_then");
+    let when_node = unsafe { tree.port_node_bound(&ports, wt0.when) }
+        .expect("O(1) bound port resolution succeeds");
+    assert_eq!(when_node.kind(), Some("BinaryOp"));
+    assert!(
+        unsafe { tree.opt_port_node_bound(&ports, OptPortRef::<gen_flat::port::Expr>::NONE) }
+            .is_none()
+    );
+
+    // Mismatched schema_hash PortTable must be refused by port_node_bound.
+    let mut drifted_schema = gen_flat::SCHEMA;
+    drifted_schema.schema_hash ^= 0x1;
+    let drifted_ports =
+        unsafe { gen_flat::bind_schema(&drifted_schema) }.expect("drifted hash binds cleanly");
+    assert!(unsafe { tree.port_node_bound(&drifted_ports, wt0.when) }.is_none());
+
+    // Wrong ABI version on Dialect::bind returns LoadError::Abi.
+    let wrong_abi_spec = StableSpec {
+        abi_version: gen_flat::ABI_VERSION + 1,
+        expected_types: gen_flat::EXPECTED_TYPES,
+        port_type_names: &gen_flat::port::PORT_TYPE_NAMES,
+    };
+    assert!(matches!(dialect.bind(&wrong_abi_spec), Err(LoadError::Abi(_))));
+
+    // Mutated @stable descriptors must be rejected at load time.
+    let base = gen_flat::SCHEMA;
+    let base_types: Vec<FlatTypeInfo> =
+        unsafe { std::slice::from_raw_parts(base.types, base.type_count as usize) }.to_vec();
+    let base_ctors: Vec<FlatCtorInfo> =
+        unsafe { std::slice::from_raw_parts(base.ctors, base.ctor_count as usize) }.to_vec();
+    let base_fields: Vec<FlatFieldInfo> =
+        unsafe { std::slice::from_raw_parts(base.fields, base.field_count as usize) }.to_vec();
+
+    // 1. Removed @stable flag on data_type.
+    {
+        let mut types = base_types.clone();
+        types[gen_flat::ty::DATA_TYPE as usize].flags = 0;
+        let mut bad = base;
+        bad.types = types.as_ptr();
+        let err = unsafe { gen_flat::bind_schema(&bad) }.unwrap_err();
+        assert!(err.contains("flags"), "unexpected error: {err}");
+    }
+
+    // 2. Mutated record_size on when_then.
+    {
+        let mut types = base_types.clone();
+        types[gen_flat::ty::WHEN_THEN as usize].record_size += 8;
+        let mut bad = base;
+        bad.types = types.as_ptr();
+        let err = unsafe { gen_flat::bind_schema(&bad) }.unwrap_err();
+        assert!(err.contains("record_size"), "unexpected error: {err}");
+    }
+
+    // 3. Mutated record_align on code_location.
+    {
+        let mut types = base_types.clone();
+        types[gen_flat::ty::CODE_LOCATION as usize].record_align = 16;
+        let mut bad = base;
+        bad.types = types.as_ptr();
+        let err = unsafe { gen_flat::bind_schema(&bad) }.unwrap_err();
+        assert!(err.contains("record_align"), "unexpected error: {err}");
+    }
+
+    // 4. Mutated inline product encoding on span (InlineNode -> Node).
+    {
+        let mut types = base_types.clone();
+        types[gen_flat::ty::SPAN as usize].enc = FlatEnc::Node as u8;
+        let mut bad = base;
+        bad.types = types.as_ptr();
+        let err = unsafe { gen_flat::bind_schema(&bad) }.unwrap_err();
+        assert!(err.contains("encoding"), "unexpected error: {err}");
+    }
+
+    // 5. Mutated field offset on when_then.
+    {
+        let mut fields = base_fields.clone();
+        let foff = base_types[gen_flat::ty::WHEN_THEN as usize].field_off as usize;
+        fields[foff].offset += 2;
+        let mut bad = base;
+        bad.fields = fields.as_ptr();
+        let err = unsafe { gen_flat::bind_schema(&bad) }.unwrap_err();
+        assert!(err.contains("offset"), "unexpected error: {err}");
+    }
+
+    // 6. Mutated field attribute flag on data_type::Int.nullable.
+    {
+        let mut fields = base_fields.clone();
+        let ctor_off = base_types[gen_flat::ty::DATA_TYPE as usize].ctor_off as usize;
+        let foff = base_ctors[ctor_off].field_off as usize;
+        fields[foff + 1].flags = 0;
+        let mut bad = base;
+        bad.fields = fields.as_ptr();
+        let err = unsafe { gen_flat::bind_schema(&bad) }.unwrap_err();
+        assert!(err.contains("flags"), "unexpected error: {err}");
+    }
+
+    // 7. Mutated field target type on when_then.op (bin_op -> int).
+    {
+        let mut fields = base_fields.clone();
+        let foff = base_types[gen_flat::ty::WHEN_THEN as usize].field_off as usize;
+        fields[foff + 2].type_index = gen_flat::ty::INT;
+        fields[foff + 2].enc = FlatEnc::OptInt as u8;
+        let mut bad = base;
+        bad.fields = fields.as_ptr();
+        let err = unsafe { gen_flat::bind_schema(&bad) }.unwrap_err();
+        assert!(err.contains("encoding"), "unexpected error: {err}");
+    }
+
+    // 8. Mutated constructor payload_size on data_type::Int.
+    {
+        let mut ctors = base_ctors.clone();
+        let ctor_off = base_types[gen_flat::ty::DATA_TYPE as usize].ctor_off as usize;
+        ctors[ctor_off].payload_size += 8;
+        let mut bad = base;
+        bad.ctors = ctors.as_ptr();
+        let err = unsafe { gen_flat::bind_schema(&bad) }.unwrap_err();
+        assert!(err.contains("payload_size"), "unexpected error: {err}");
+    }
+
+    // 9. Mutated simple sum constructor count on bin_op.
+    {
+        let mut types = base_types.clone();
+        types[gen_flat::ty::BIN_OP as usize].ctor_count -= 1;
+        let mut bad = base;
+        bad.types = types.as_ptr();
+        let err = unsafe { gen_flat::bind_schema(&bad) }.unwrap_err();
+        assert!(err.contains("constructors"), "unexpected error: {err}");
+    }
+
+    // 10. Sequence element encoding mismatch (file.exprs expects Node, not InlineNode).
+    {
+        let foff = base_types[gen_flat::ty::FILE as usize].field_off as usize;
+        let expected_fields = [
+            AsdlExpectedField {
+                name: AsdlStr::from_static("exprs"),
+                type_name: AsdlStr::from_static("expr"),
+                offset: base_fields[foff].offset,
+                enc: FlatEnc::Seq as u8,
+                flags: 0,
+                elem_enc: FlatEnc::InlineNode as u8,
+            },
+            AsdlExpectedField {
+                name: AsdlStr::from_static("spans"),
+                type_name: AsdlStr::from_static("span"),
+                offset: base_fields[foff + 1].offset,
+                enc: FlatEnc::Seq as u8,
+                flags: 0,
+                elem_enc: FlatEnc::InlineNode as u8,
+            },
+        ];
+        let expected_file = [AsdlExpectedType {
+            name: AsdlStr::from_static("file"),
+            kind: FlatTypeKind::Product as u8,
+            enc: FlatEnc::Node as u8,
+            record_size: base_types[gen_flat::ty::FILE as usize].record_size,
+            record_align: base_types[gen_flat::ty::FILE as usize].record_align,
+            flags: 0,
+            ctor_count: 0,
+            field_count: 2,
+            ctors: std::ptr::null(),
+            fields: expected_fields.as_ptr(),
+        }];
+        let err = unsafe { validate_expected_types(&base, &expected_file) }.unwrap_err();
+        assert!(err.contains("sequence element encoding"), "unexpected error: {err}");
+    }
+
+    // 11. Non-node port target rejected by PortTable::bind.
+    {
+        static BAD_PORT_NAMES: [AsdlStr; 1] = [AsdlStr::from_static("string")];
+        static BAD_SPEC: StableSpec<1> = StableSpec {
+            abi_version: gen_flat::ABI_VERSION,
+            expected_types: gen_flat::EXPECTED_TYPES,
+            port_type_names: &BAD_PORT_NAMES,
+        };
+        let err = unsafe { PortTable::bind(&base, &BAD_SPEC) }.unwrap_err();
+        assert!(err.contains("not a product or sum"), "unexpected error: {err}");
+    }
+
+    // 12. Missing type name rejected by resolve_type_names.
+    {
+        let names = [AsdlStr::from_static("missing_type")];
+        let mut out = [0u16; 1];
+        let err = unsafe { resolve_type_names(&base, &names, &mut out) }.unwrap_err();
+        assert!(err.contains("not found"), "unexpected error: {err}");
+    }
 }

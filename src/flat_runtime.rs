@@ -192,6 +192,11 @@ impl AsdlStr {
     }
 }
 
+// SAFETY: `AsdlStr` stores an immutable pointer; dereferencing requires `unsafe`.
+unsafe impl Send for AsdlStr {}
+// SAFETY: See the `Send` implementation.
+unsafe impl Sync for AsdlStr {}
+
 /// Source position for a diagnostic.
 ///
 /// Uses 1-based `lineno`, 0-based `col_offset`, and 0-based UTF-8 byte `index`.
@@ -1094,6 +1099,8 @@ impl<T: SimpleSum + Sexpr> Sexpr for OptEnum<T> {
 pub trait PortTarget {
     /// ASDL type name (for example `"expr"` or `"data_type"`).
     const TYPE_NAME: &'static str;
+    /// Dense slot index in the generated port table.
+    const INDEX: usize;
 }
 
 /// Opaque non-null pointer to a child AST node of target type `T` across a `@stable` boundary.
@@ -1425,6 +1432,7 @@ impl FlatTypeInfo {
 /// Embedded as static data on the dialect library side so the host can inspect
 /// trees through [`Tree`] and [`Node`].
 #[repr(C)]
+#[derive(Clone, Copy, Debug)]
 pub struct FlatSchema {
     /// Layout version of the `dbt-asdl` boundary descriptors ([`RUNTIME_ABI_VERSION`]).
     pub runtime_abi_version: u32,
@@ -1700,6 +1708,174 @@ unsafe impl Sync for FlatDialect {}
 unsafe impl Send for FlatDialectBundle {}
 // SAFETY: See the `FlatSchema` implementation.
 unsafe impl Sync for FlatDialectBundle {}
+
+/// Expected descriptor for one field of a `@stable` type or inline plain product.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct AsdlExpectedField {
+    /// Expected ASDL field name.
+    pub name: AsdlStr,
+    /// Expected ASDL target type name.
+    pub type_name: AsdlStr,
+    /// Expected byte offset inside the owning record.
+    pub offset: u16,
+    /// Expected field storage encoding ([`FlatEnc`]).
+    pub enc: u8,
+    /// Expected field flag bitmask ([`FIELD_FLAG_ATTR`] or `0`).
+    pub flags: u8,
+    /// Expected element type encoding when `enc` is [`FlatEnc::Seq`], or [`NONE_U8`].
+    pub elem_enc: u8,
+}
+
+// SAFETY: `AsdlExpectedField` holds immutable static descriptor pointers.
+unsafe impl Send for AsdlExpectedField {}
+// SAFETY: See the `Send` implementation.
+unsafe impl Sync for AsdlExpectedField {}
+
+/// Expected descriptor for one constructor of a `@stable` sum or referenced simple sum.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct AsdlExpectedCtor {
+    /// Expected PascalCase constructor name.
+    pub name: AsdlStr,
+    /// Expected variant discriminant tag.
+    pub tag: u16,
+    /// Expected payload size in bytes, or [`NONE_U16`] for bare or simple-sum variants.
+    pub payload_size: u16,
+    /// Expected number of fields in `fields`.
+    pub field_count: u16,
+    /// Pointer to `field_count` expected fields, or null when `field_count` is `0`.
+    pub fields: *const AsdlExpectedField,
+}
+
+// SAFETY: `AsdlExpectedCtor` holds immutable static descriptor pointers.
+unsafe impl Send for AsdlExpectedCtor {}
+// SAFETY: See the `Send` implementation.
+unsafe impl Sync for AsdlExpectedCtor {}
+
+/// Expected descriptor for one `@stable` type, transitive inline product, or referenced simple sum.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct AsdlExpectedType {
+    /// Expected ASDL type name.
+    pub name: AsdlStr,
+    /// Expected type kind ([`FlatTypeKind`]).
+    pub kind: u8,
+    /// Expected type encoding ([`FlatEnc`]).
+    pub enc: u8,
+    /// Expected product record size in bytes, or `0` for non-product types.
+    pub record_size: u16,
+    /// Expected product record alignment in bytes, or `0` for non-product types.
+    pub record_align: u8,
+    /// Required type flags ([`TYPE_FLAG_STABLE`] for `@stable` types, or `0`).
+    pub flags: u8,
+    /// Expected constructor count for sum types, or `0` for products.
+    pub ctor_count: u16,
+    /// Expected field count for product types, or `0` for sums.
+    pub field_count: u16,
+    /// Pointer to `ctor_count` expected constructors, or null when `ctor_count` is `0`.
+    pub ctors: *const AsdlExpectedCtor,
+    /// Pointer to `field_count` expected fields, or null when `field_count` is `0`.
+    pub fields: *const AsdlExpectedField,
+}
+
+// SAFETY: `AsdlExpectedType` holds immutable static descriptor pointers.
+unsafe impl Send for AsdlExpectedType {}
+// SAFETY: See the `Send` implementation.
+unsafe impl Sync for AsdlExpectedType {}
+
+/// Static `@stable` subset contract emitted by a generated flat module.
+#[derive(Clone, Copy, Debug)]
+pub struct StableSpec<const N: usize> {
+    /// Schema ABI version expected by the generated `@stable` projections.
+    pub abi_version: u32,
+    /// Expected descriptors for `@stable` types, inline plain products, and referenced simple sums.
+    pub expected_types: &'static [AsdlExpectedType],
+    /// Target ASDL type names for the generated `port` slots (`0..N`).
+    pub port_type_names: &'static [AsdlStr; N],
+}
+
+/// Load-time binding table that maps dense port slots (`0..N`) to producer `type_index` values.
+///
+/// Use [`Tree::port_node_bound`] or [`TreeView::port_node_bound`] for `O(1)` [`PortRef`] resolution.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PortTable<const N: usize> {
+    abi_version: u32,
+    schema_hash: u64,
+    indices: [u16; N],
+}
+
+impl<const N: usize> PortTable<N> {
+    /// Validates `schema` against `spec` and resolves all port target type names once.
+    ///
+    /// # Safety
+    /// `schema` must point to a valid [`FlatSchema`] whose pointers match its table counts.
+    pub unsafe fn bind(schema: &FlatSchema, spec: &StableSpec<N>) -> Result<Self, String> {
+        unsafe { validate_schema(schema, spec.abi_version)? };
+        unsafe { validate_expected_types(schema, spec.expected_types)? };
+        let mut indices = [0u16; N];
+        unsafe { resolve_type_names(schema, spec.port_type_names, &mut indices)? };
+        let types = unsafe { table(schema.types, schema.type_count as u32) };
+        for (slot, &ty) in indices.iter().enumerate() {
+            let kind = FlatTypeKind::from_u8(types[ty as usize].kind);
+            if !matches!(kind, Some(FlatTypeKind::Product | FlatTypeKind::Sum)) {
+                let name = unsafe { asdl_str_checked(spec.port_type_names[slot], "port target") }
+                    .unwrap_or("<invalid>");
+                return Err(format!("port target `{name}` is not a product or sum type"));
+            }
+        }
+        Ok(Self {
+            abi_version: schema.abi_version,
+            schema_hash: schema.schema_hash,
+            indices,
+        })
+    }
+
+    /// Returns the number of bound port slots.
+    #[inline]
+    pub const fn len(&self) -> usize {
+        N
+    }
+
+    /// Returns `true` when this table has no port slots.
+    #[inline]
+    pub const fn is_empty(&self) -> bool {
+        N == 0
+    }
+
+    /// Returns the schema ABI version that this table bound against.
+    #[inline]
+    pub const fn abi_version(&self) -> u32 {
+        self.abi_version
+    }
+
+    /// Returns the schema hash that this table bound against.
+    #[inline]
+    pub const fn schema_hash(&self) -> u64 {
+        self.schema_hash
+    }
+
+    /// Returns the resolved producer `type_index` array.
+    #[inline]
+    pub const fn as_slice(&self) -> &[u16; N] {
+        &self.indices
+    }
+
+    /// Returns the bound producer `type_index` for `T`, or `None` if `T::INDEX >= N`.
+    #[inline]
+    pub fn type_index<T: PortTarget>(&self) -> Option<u16> {
+        self.indices.get(T::INDEX).copied()
+    }
+}
+
+impl<const N: usize> std::ops::Index<usize> for PortTable<N> {
+    type Output = u16;
+
+    #[inline]
+    fn index(&self, index: usize) -> &Self::Output {
+        &self.indices[index]
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Host-side introspection
@@ -1987,6 +2163,295 @@ fn validate_field_range(
                 f.type_index
             ));
         }
+    }
+    Ok(())
+}
+
+unsafe fn asdl_str_checked<'a>(s: AsdlStr, what: &str) -> Result<&'a str, String> {
+    if s.len == 0 {
+        return Ok("");
+    }
+    if s.ptr.is_null() {
+        return Err(format!("{what}: null string pointer"));
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(s.ptr, s.len) };
+    std::str::from_utf8(bytes).map_err(|e| format!("{what}: string is not valid UTF-8: {e}"))
+}
+
+fn validate_expected_fields(
+    owner: &str,
+    strings: &[u8],
+    types: &[FlatTypeInfo],
+    fields: &[FlatFieldInfo],
+    field_off: u16,
+    field_count: u16,
+    expected_fields: &[AsdlExpectedField],
+) -> Result<(), String> {
+    if field_count as usize != expected_fields.len() {
+        return Err(format!(
+            "{owner}: expected {} fields, schema has {field_count}",
+            expected_fields.len()
+        ));
+    }
+    let start = field_off as usize;
+    let end = start + field_count as usize;
+    let actual_fields = fields
+        .get(start..end)
+        .ok_or_else(|| format!("{owner}: field range {start}..{end} out of bounds"))?;
+    for (k, (actual, expected)) in actual_fields.iter().zip(expected_fields.iter()).enumerate() {
+        let ef_name = unsafe { asdl_str_checked(expected.name, &format!("{owner} field[{k}]")) }?;
+        let ef_type_name = unsafe {
+            asdl_str_checked(expected.type_name, &format!("{owner}.{ef_name} target type"))
+        }?;
+        let actual_name = validate_name(strings, actual.name, owner)?;
+        if actual_name != ef_name {
+            return Err(format!(
+                "{owner}: expected field[{k}] `{ef_name}`, schema has `{actual_name}`"
+            ));
+        }
+        if actual.offset != expected.offset {
+            return Err(format!(
+                "{owner}.{ef_name}: expected offset {}, schema has {}",
+                expected.offset, actual.offset
+            ));
+        }
+        if actual.enc != expected.enc {
+            return Err(format!(
+                "{owner}.{ef_name}: expected encoding {}, schema has {}",
+                expected.enc, actual.enc
+            ));
+        }
+        if actual.flags != expected.flags {
+            return Err(format!(
+                "{owner}.{ef_name}: expected flags {:#x}, schema has {:#x}",
+                expected.flags, actual.flags
+            ));
+        }
+        let target = types.get(actual.type_index as usize).ok_or_else(|| {
+            format!("{owner}.{ef_name}: type index {} out of range", actual.type_index)
+        })?;
+        let target_name = validate_name(strings, target.name, &format!("{owner}.{ef_name}"))?;
+        if target_name != ef_type_name {
+            return Err(format!(
+                "{owner}.{ef_name}: expected target type `{ef_type_name}`, schema has `{target_name}`"
+            ));
+        }
+        if expected.enc == FlatEnc::Seq as u8 && target.enc != expected.elem_enc {
+            return Err(format!(
+                "{owner}.{ef_name}: expected sequence element encoding {}, schema has {}",
+                expected.elem_enc, target.enc
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Validates that `schema` matches every expected `@stable` type, inline product, and simple sum.
+///
+/// # Safety
+/// `schema` and all non-null array pointers in `expected` must be valid for their declared counts.
+pub unsafe fn validate_expected_types(
+    schema: &FlatSchema,
+    expected: &[AsdlExpectedType],
+) -> Result<(), String> {
+    if expected.is_empty() {
+        return Ok(());
+    }
+    if schema.strings_len > 0 && schema.strings.is_null() {
+        return Err("null string table".to_string());
+    }
+    if schema.type_count > 0 && schema.types.is_null() {
+        return Err("null type table".to_string());
+    }
+    if schema.ctor_count > 0 && schema.ctors.is_null() {
+        return Err("null constructor table".to_string());
+    }
+    if schema.field_count > 0 && schema.fields.is_null() {
+        return Err("null field table".to_string());
+    }
+    let strings = unsafe { table(schema.strings, schema.strings_len) };
+    let types = unsafe { table(schema.types, schema.type_count as u32) };
+    let ctors = unsafe { table(schema.ctors, schema.ctor_count as u32) };
+    let fields = unsafe { table(schema.fields, schema.field_count as u32) };
+
+    for (i, et) in expected.iter().enumerate() {
+        let et_name = unsafe { asdl_str_checked(et.name, &format!("expected_types[{i}]")) }?;
+        if (et.flags & !TYPE_FLAG_STABLE) != 0 {
+            return Err(format!("expected type `{et_name}`: unknown flags {:#x}", et.flags));
+        }
+        let Some(t) = types.iter().find(|t| {
+            validate_name(strings, t.name, "type")
+                .map(|n| n == et_name)
+                .unwrap_or(false)
+        }) else {
+            return Err(format!("expected type `{et_name}` not found in schema"));
+        };
+        if t.kind != et.kind {
+            return Err(format!(
+                "type `{et_name}`: expected kind {}, schema has {}",
+                et.kind, t.kind
+            ));
+        }
+        if t.enc != et.enc {
+            return Err(format!(
+                "type `{et_name}`: expected encoding {}, schema has {}",
+                et.enc, t.enc
+            ));
+        }
+        if (t.flags & et.flags) != et.flags {
+            return Err(format!(
+                "type `{et_name}`: expected flags {:#x}, schema has {:#x}",
+                et.flags, t.flags
+            ));
+        }
+        match FlatTypeKind::from_u8(et.kind) {
+            Some(FlatTypeKind::Product) => {
+                if et.ctor_count != 0 {
+                    return Err(format!("type `{et_name}`: expected product has constructors"));
+                }
+                if t.record_size != et.record_size {
+                    return Err(format!(
+                        "type `{et_name}`: expected record_size {}, schema has {}",
+                        et.record_size, t.record_size
+                    ));
+                }
+                if t.record_align != et.record_align {
+                    return Err(format!(
+                        "type `{et_name}`: expected record_align {}, schema has {}",
+                        et.record_align, t.record_align
+                    ));
+                }
+                if et.field_count > 0 && et.fields.is_null() {
+                    return Err(format!("type `{et_name}`: null expected field table"));
+                }
+                let expected_fields = unsafe { table(et.fields, et.field_count as u32) };
+                validate_expected_fields(
+                    et_name,
+                    strings,
+                    types,
+                    fields,
+                    t.field_off,
+                    t.field_count,
+                    expected_fields,
+                )?;
+            }
+            Some(FlatTypeKind::SimpleSum | FlatTypeKind::Sum) => {
+                if et.field_count != 0 {
+                    return Err(format!("type `{et_name}`: expected sum has product fields"));
+                }
+                if t.ctor_count != et.ctor_count {
+                    return Err(format!(
+                        "type `{et_name}`: expected {} constructors, schema has {}",
+                        et.ctor_count, t.ctor_count
+                    ));
+                }
+                if et.ctor_count > 0 && et.ctors.is_null() {
+                    return Err(format!("type `{et_name}`: null expected constructor table"));
+                }
+                let expected_ctors = unsafe { table(et.ctors, et.ctor_count as u32) };
+                let c_start = t.ctor_off as usize;
+                let c_end = c_start + t.ctor_count as usize;
+                let actual_ctors = ctors
+                    .get(c_start..c_end)
+                    .ok_or_else(|| format!("type `{et_name}`: constructor range out of bounds"))?;
+                for (j, (actual, ec)) in actual_ctors.iter().zip(expected_ctors.iter()).enumerate()
+                {
+                    let ec_name = unsafe {
+                        asdl_str_checked(ec.name, &format!("type `{et_name}` ctor[{j}]"))
+                    }?;
+                    let actual_name = validate_name(
+                        strings,
+                        actual.name,
+                        &format!("type `{et_name}` ctor[{j}]"),
+                    )?;
+                    if actual_name != ec_name {
+                        return Err(format!(
+                            "type `{et_name}`: expected constructor[{j}] `{ec_name}`, schema has `{actual_name}`"
+                        ));
+                    }
+                    if actual.tag != ec.tag {
+                        return Err(format!(
+                            "type `{et_name}`.{ec_name}: expected tag {}, schema has {}",
+                            ec.tag, actual.tag
+                        ));
+                    }
+                    if actual.payload_size != ec.payload_size {
+                        return Err(format!(
+                            "type `{et_name}`.{ec_name}: expected payload_size {}, schema has {}",
+                            ec.payload_size, actual.payload_size
+                        ));
+                    }
+                    if actual.field_count != ec.field_count {
+                        return Err(format!(
+                            "type `{et_name}`.{ec_name}: expected {} fields, schema has {}",
+                            ec.field_count, actual.field_count
+                        ));
+                    }
+                    if et.kind == FlatTypeKind::Sum as u8 {
+                        if ec.field_count > 0 && ec.fields.is_null() {
+                            return Err(format!(
+                                "type `{et_name}`.{ec_name}: null expected field table"
+                            ));
+                        }
+                        let expected_fields = unsafe { table(ec.fields, ec.field_count as u32) };
+                        let owner = format!("{et_name}.{ec_name}");
+                        validate_expected_fields(
+                            &owner,
+                            strings,
+                            types,
+                            fields,
+                            actual.field_off,
+                            actual.field_count,
+                            expected_fields,
+                        )?;
+                    }
+                }
+            }
+            _ => {
+                return Err(format!("expected type `{et_name}`: unsupported kind {}", et.kind));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Resolves an array of ASDL type names against `schema` into producer `type_index` values.
+///
+/// # Safety
+/// `schema` and every non-empty string in `names` must point to valid memory.
+pub unsafe fn resolve_type_names(
+    schema: &FlatSchema,
+    names: &[AsdlStr],
+    out_indices: &mut [u16],
+) -> Result<(), String> {
+    if names.len() != out_indices.len() {
+        return Err(format!(
+            "output buffer length {} does not match type name count {}",
+            out_indices.len(),
+            names.len()
+        ));
+    }
+    if names.is_empty() {
+        return Ok(());
+    }
+    if schema.strings_len > 0 && schema.strings.is_null() {
+        return Err("null string table".to_string());
+    }
+    if schema.type_count > 0 && schema.types.is_null() {
+        return Err("null type table".to_string());
+    }
+    let strings = unsafe { table(schema.strings, schema.strings_len) };
+    let types = unsafe { table(schema.types, schema.type_count as u32) };
+    for (i, &raw_name) in names.iter().enumerate() {
+        let name = unsafe { asdl_str_checked(raw_name, &format!("type_names[{i}]")) }?;
+        let Some(idx) = types.iter().position(|t| {
+            validate_name(strings, t.name, "type")
+                .map(|n| n == name)
+                .unwrap_or(false)
+        }) else {
+            return Err(format!("type `{name}` not found in schema"));
+        };
+        out_indices[i] = idx as u16;
     }
     Ok(())
 }
@@ -2508,6 +2973,38 @@ impl<'src> Tree<'src> {
         unsafe { self.view().opt_port_node(port) }
     }
 
+    /// Validates this tree schema against `spec` and builds an `O(1)` [`PortTable`].
+    #[inline]
+    pub fn bind<const N: usize>(&self, spec: &StableSpec<N>) -> Result<PortTable<N>, String> {
+        self.view().bind(spec)
+    }
+
+    /// Resolves a typed [`PortRef`] into a [`Node`] cursor in `O(1)` using a bound [`PortTable`].
+    ///
+    /// # Safety
+    /// `port` must originate from a node belonging to this tree.
+    #[inline]
+    pub unsafe fn port_node_bound<'t, const N: usize, T: PortTarget>(
+        &'t self,
+        ports: &PortTable<N>,
+        port: PortRef<'t, T>,
+    ) -> Option<Node<'t>> {
+        unsafe { self.view().port_node_bound(ports, port) }
+    }
+
+    /// Resolves a typed [`OptPortRef`] into a [`Node`] cursor in `O(1)` using a bound [`PortTable`].
+    ///
+    /// # Safety
+    /// If present, `port` must originate from a node belonging to this tree.
+    #[inline]
+    pub unsafe fn opt_port_node_bound<'t, const N: usize, T: PortTarget>(
+        &'t self,
+        ports: &PortTable<N>,
+        port: OptPortRef<'t, T>,
+    ) -> Option<Node<'t>> {
+        unsafe { self.view().opt_port_node_bound(ports, port) }
+    }
+
     /// Formats the tree as a canonical S-expression.
     pub fn to_sexpr(&self) -> String {
         self.view().to_sexpr()
@@ -2729,6 +3226,50 @@ impl<'t> TreeView<'t> {
     /// If present, `port` must originate from a node belonging to this tree.
     pub unsafe fn opt_port_node<T: PortTarget>(self, port: OptPortRef<'t, T>) -> Option<Node<'t>> {
         unsafe { self.port_node(port.get()?) }
+    }
+
+    /// Validates this tree schema against `spec` and builds an `O(1)` [`PortTable`].
+    #[inline]
+    pub fn bind<const N: usize>(self, spec: &StableSpec<N>) -> Result<PortTable<N>, String> {
+        // SAFETY: `TreeView` holds a schema validated at tree construction or load time.
+        unsafe { PortTable::bind(self.schema(), spec) }
+    }
+
+    /// Resolves a typed [`PortRef`] into a [`Node`] cursor in `O(1)` using a bound [`PortTable`].
+    ///
+    /// # Safety
+    /// `port` must originate from a node belonging to this tree.
+    #[inline]
+    pub unsafe fn port_node_bound<const N: usize, T: PortTarget>(
+        self,
+        ports: &PortTable<N>,
+        port: PortRef<'t, T>,
+    ) -> Option<Node<'t>> {
+        let flat = self.flat();
+        let schema = flat.schema();
+        if schema.abi_version != ports.abi_version || schema.schema_hash != ports.schema_hash {
+            return None;
+        }
+        let ty = *ports.indices.get(T::INDEX)?;
+        let t = flat.types().get(ty as usize)?;
+        let kind = FlatTypeKind::from_u8(t.kind)?;
+        if !matches!(kind, FlatTypeKind::Product | FlatTypeKind::Sum) {
+            return None;
+        }
+        Some(Node::new(self.raw, port.ptr, ty))
+    }
+
+    /// Resolves a typed [`OptPortRef`] into a [`Node`] cursor in `O(1)` using a bound [`PortTable`].
+    ///
+    /// # Safety
+    /// If present, `port` must originate from a node belonging to this tree.
+    #[inline]
+    pub unsafe fn opt_port_node_bound<const N: usize, T: PortTarget>(
+        self,
+        ports: &PortTable<N>,
+        port: OptPortRef<'t, T>,
+    ) -> Option<Node<'t>> {
+        unsafe { self.port_node_bound(ports, port.get()?) }
     }
 
     fn sum_tag(self, ty: u16, ptr: NonNull<u8>) -> Option<u16> {
@@ -3416,7 +3957,8 @@ pub mod loader {
 
     use super::{
         AbiError, FlatDialect, FlatDialectBundle, FlatSchema, OwnedSource, PARSE_COPY_INPUT,
-        ParseError, ParseOptions, ParseStatus, RUNTIME_ABI_VERSION, Tree, validate_schema,
+        ParseError, ParseOptions, ParseStatus, PortTable, RUNTIME_ABI_VERSION, StableSpec, Tree,
+        validate_schema,
     };
 
     /// Loaded dialect library descriptor and parse entry point.
@@ -3646,6 +4188,21 @@ pub mod loader {
         /// Returns the FNV-1a/64 schema hash of the loaded library.
         pub fn schema_hash(&self) -> u64 {
             self.schema().schema_hash
+        }
+
+        /// Validates this dialect schema against `spec` and builds an `O(1)` [`PortTable`].
+        pub fn bind<const N: usize>(
+            &self,
+            spec: &StableSpec<N>,
+        ) -> Result<PortTable<N>, LoadError> {
+            if self.abi_version() != spec.abi_version {
+                return Err(LoadError::Abi(AbiError::AbiVersion {
+                    found: self.abi_version(),
+                    expected: spec.abi_version,
+                }));
+            }
+            // SAFETY: `self.schema()` passed load-time schema validation.
+            unsafe { PortTable::bind(self.schema(), spec) }.map_err(LoadError::BadSchema)
         }
 
         /// Parses `sql` with `options` and returns the full [`Tree`] parse-session envelope.

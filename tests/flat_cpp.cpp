@@ -1199,4 +1199,176 @@ int32_t cpp_test_bundle_diagnostics_and_parse_modes(const FlatDialectBundle* bun
 
     return 0;
 }
+
+
+int32_t cpp_test_expected_types_and_port_binding(
+    const FlatTree* exact_raw,
+    const FlatDialectBundle* bundle
+) {
+    if (exact_raw == nullptr || exact_raw->schema == nullptr || bundle == nullptr) {
+        return 1;
+    }
+    const FlatDialect* dialect = bundle_lookup(bundle, "mini_inproc");
+    if (dialect == nullptr) {
+        return 2;
+    }
+
+    static_assert(port::PORT_COUNT == 1);
+    static_assert(port::Expr::INDEX == 0);
+    static_assert(port::Expr::TYPE_NAME == "expr");
+    static_assert(EXPECTED_TYPES.size() == 5);
+
+    std::string err;
+    auto ports_opt = bind_dialect(*dialect, &err);
+    if (!ports_opt || ports_opt->size() != 1 || ports_opt->empty()) {
+        return 3;
+    }
+    mini_sql::PortTable ports = *ports_opt;
+    if (ports[port::Expr::INDEX] != ty::EXPR) {
+        return 4;
+    }
+
+    auto view_opt = TreeView::from_raw(exact_raw);
+    if (!view_opt) {
+        return 5;
+    }
+    TreeView tree = *view_opt;
+    Node root = tree.root();
+    Node cast0 = *root.field("exprs")->as_seq()->get(0)->as_node();
+    Node case_node = *cast0.field("e")->as_node();
+    Node wt0_node = *case_node.field("cases")->as_seq()->get(0)->as_node();
+    const stable::WhenThen* wt0 = as_when_then(wt0_node);
+    if (wt0 == nullptr) {
+        return 6;
+    }
+
+    auto when_by_slot = tree.port_node_bound(ports, wt0->when, port::Expr::INDEX);
+    auto when_by_tag = tree.port_node_bound<port::Expr>(ports, wt0->when);
+    if (!when_by_slot || !when_by_tag || when_by_slot->kind() != "BinaryOp" ||
+        when_by_tag->as_ptr() != when_by_slot->as_ptr()) {
+        return 7;
+    }
+    if (tree.port_node_bound(ports, wt0->when, port::PORT_COUNT).has_value()) {
+        return 8;
+    }
+
+    OptPortRef some_opt{wt0->then.as_ptr()};
+    auto then_by_tag = tree.opt_port_node_bound<port::Expr>(ports, some_opt);
+    if (!then_by_tag || then_by_tag->kind() != "Literal") {
+        return 9;
+    }
+    if (tree.opt_port_node_bound<port::Expr>(ports, OptPortRef::NONE).has_value()) {
+        return 10;
+    }
+
+    // Drifted schema hash with untouched @stable subset binds and resolves in O(1).
+    FlatSchema drifted_schema = *exact_raw->schema;
+    drifted_schema.schema_hash = SCHEMA_HASH ^ 0x55ULL;
+    FlatTree drifted_raw = *exact_raw;
+    drifted_raw.schema = &drifted_schema;
+    auto drifted_ports = bind_schema(drifted_schema, &err);
+    if (!drifted_ports) {
+        return 11;
+    }
+    TreeView drifted_tree = *TreeView::from_raw(&drifted_raw);
+    if (drifted_tree.port_node_bound<port::Expr>(ports, wt0->when).has_value()) {
+        return 12;
+    }
+    auto drifted_when = drifted_tree.port_node_bound<port::Expr>(*drifted_ports, wt0->when);
+    if (!drifted_when || drifted_when->kind() != "BinaryOp") {
+        return 13;
+    }
+
+    // Negative tests: load-time rejection of mutated @stable layouts.
+    const FlatSchema& base = *exact_raw->schema;
+    std::vector<FlatTypeInfo> bad_types(base.types, base.types + base.type_count);
+    std::vector<FlatFieldInfo> bad_fields(base.fields, base.fields + base.field_count);
+    std::vector<FlatCtorInfo> bad_ctors(base.ctors, base.ctors + base.ctor_count);
+
+    // 1. Mutated when_then record_size.
+    {
+        auto types = bad_types;
+        types[ty::WHEN_THEN].record_size += 8;
+        FlatSchema bad = base;
+        bad.types = types.data();
+        err.clear();
+        if (bind_schema(bad, &err).has_value() || err.empty()) {
+            return 20;
+        }
+    }
+
+    // 2. Removed @stable flag on data_type.
+    {
+        auto types = bad_types;
+        types[ty::DATA_TYPE].flags = 0;
+        FlatSchema bad = base;
+        bad.types = types.data();
+        err.clear();
+        if (bind_schema(bad, &err).has_value() || err.empty()) {
+            return 21;
+        }
+    }
+
+    // 3. Mutated field offset on data_type::Int.
+    {
+        auto fields = bad_fields;
+        uint16_t foff = base.ctors[base.types[ty::DATA_TYPE].ctor_off].field_off;
+        fields[foff + 2].offset += 1;
+        FlatSchema bad = base;
+        bad.fields = fields.data();
+        err.clear();
+        if (bind_schema(bad, &err).has_value() || err.empty()) {
+            return 22;
+        }
+    }
+
+    // 4. Removed FIELD_FLAG_ATTR on data_type::Int.nullable.
+    {
+        auto fields = bad_fields;
+        uint16_t foff = base.ctors[base.types[ty::DATA_TYPE].ctor_off].field_off;
+        fields[foff + 1].flags = 0;
+        FlatSchema bad = base;
+        bad.fields = fields.data();
+        err.clear();
+        if (bind_schema(bad, &err).has_value() || err.empty()) {
+            return 23;
+        }
+    }
+
+    // 5. Mutated bin_op constructor count.
+    {
+        auto types = bad_types;
+        types[ty::BIN_OP].ctor_count -= 1;
+        FlatSchema bad = base;
+        bad.types = types.data();
+        err.clear();
+        if (bind_schema(bad, &err).has_value() || err.empty()) {
+            return 24;
+        }
+    }
+
+    // 6. Mutated data_type::Int payload_size.
+    {
+        auto ctors = bad_ctors;
+        ctors[base.types[ty::DATA_TYPE].ctor_off].payload_size += 8;
+        FlatSchema bad = base;
+        bad.ctors = ctors.data();
+        err.clear();
+        if (bind_schema(bad, &err).has_value() || err.empty()) {
+            return 25;
+        }
+    }
+
+    // 7. Wrong ABI version.
+    {
+        FlatSchema bad = base;
+        bad.abi_version = ABI_VERSION + 1;
+        err.clear();
+        if (bind_schema(bad, &err).has_value() || err.empty()) {
+            return 26;
+        }
+    }
+
+    return 0;
+}
 } // extern "C"

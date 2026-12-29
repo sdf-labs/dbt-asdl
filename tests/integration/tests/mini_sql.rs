@@ -1095,6 +1095,32 @@ fn flat_abi_version_drift_and_incompatible_version_refusal() {
     assert!(dt_int.nullable);
     assert_eq!(dt_int.unsigned.get(), Some(true));
     assert_eq!(dt_int.width.get(), Some(32));
+
+    let legacy_ports = legacy
+        .bind(&gen_flat::STABLE_SPEC)
+        .expect("legacy dialect binds against host @stable subset");
+    let current_ports = current
+        .bind(&gen_flat::STABLE_SPEC)
+        .expect("current dialect binds against host @stable subset");
+    let bound_when = unsafe { tree.port_node_bound(&legacy_ports, wt_proj.when) }
+        .expect("O(1) bound port resolution works across drifted schema");
+    assert_eq!(bound_when.kind(), Some("Paren"));
+    assert!(
+        unsafe { tree.port_node_bound(&current_ports, wt_proj.when) }.is_none(),
+        "PortTable from a different schema hash must be refused"
+    );
+
+    // If a v2 dialect with a mutated @stable layout forged ABI_VERSION=1, bind_schema rejects it.
+    let v2 = &v2_dialect;
+    let mut forged_v2_schema = *v2.schema();
+    forged_v2_schema.abi_version = gen_flat::ABI_VERSION;
+    let drift_err = unsafe { gen_flat::bind_schema(&forged_v2_schema) }
+        .expect_err("forged v2 schema with mutated data_type::Int must be rejected at load time");
+    assert!(
+        drift_err.contains("`data_type`.Int")
+            && drift_err.contains("expected 4 fields, schema has 5"),
+        "expected data_type.Int layout error, got: {drift_err}"
+    );
 }
 
 #[repr(C)]

@@ -168,6 +168,130 @@ static_assert(
 
 } // namespace stable
 {% endif %}
+{% if has_stable %}
+
+// Dense @stable port slots, expected-layout tables, and load-time binding.
+namespace port {
+
+inline constexpr size_t PORT_COUNT = {{ port_targets | length }};
+{% for target in port_targets %}
+
+struct {{ target.rust_name }} {
+    static constexpr size_t INDEX = {{ target.index }};
+    static constexpr std::string_view TYPE_NAME = "{{ target.name }}";
+};
+{% endfor %}
+
+{% if port_targets %}
+inline constexpr std::array<::AsdlStr, PORT_COUNT> PORT_TYPE_NAMES = {{ "{{" }}
+    {% for target in port_targets %}
+    {"{{ target.name }}", {{ target.name | length }}},
+    {% endfor %}
+{{ "}}" }};
+{% else %}
+inline constexpr std::array<::AsdlStr, PORT_COUNT> PORT_TYPE_NAMES{};
+{% endif %}
+
+} // namespace port
+
+namespace detail {
+{% for et in expected_types %}
+{% if et.fields %}
+
+inline constexpr ::AsdlExpectedField {{ et.fields_static }}[{{ et.fields | length }}] = {
+    {% for f in et.fields %}
+    {
+        {"{{ f.name }}", {{ f.name | length }}},
+        {"{{ f.type_name }}", {{ f.type_name | length }}},
+        static_cast<uint16_t>(offsetof({{ f.owner }}, {{ f.cpp_field }})),
+        {{ f.enc }},
+        {{ "ASDL_FIELD_FLAG_ATTR" if f.is_attr else "0" }},
+        {{ f.elem_enc }},
+    },
+    {% endfor %}
+};
+{% endif %}
+{% for c in et.ctors %}
+{% if c.fields %}
+
+inline constexpr ::AsdlExpectedField {{ c.fields_static }}[{{ c.fields | length }}] = {
+    {% for f in c.fields %}
+    {
+        {"{{ f.name }}", {{ f.name | length }}},
+        {"{{ f.type_name }}", {{ f.type_name | length }}},
+        static_cast<uint16_t>(offsetof({{ f.owner }}, {{ f.cpp_field }})),
+        {{ f.enc }},
+        {{ "ASDL_FIELD_FLAG_ATTR" if f.is_attr else "0" }},
+        {{ f.elem_enc }},
+    },
+    {% endfor %}
+};
+{% endif %}
+{% endfor %}
+{% if et.ctors %}
+
+inline constexpr ::AsdlExpectedCtor {{ et.ctors_static }}[{{ et.ctors | length }}] = {
+    {% for c in et.ctors %}
+    {
+        {"{{ c.name }}", {{ c.name | length }}},
+        {{ c.tag }},
+        {{ c.payload_size_expr }},
+        {{ c.fields | length }},
+        {{ c.fields_static if c.fields else "nullptr" }},
+    },
+    {% endfor %}
+};
+{% endif %}
+{% endfor %}
+
+} // namespace detail
+
+inline constexpr std::array<::AsdlExpectedType, {{ expected_types | length }}> EXPECTED_TYPES = {{ "{{" }}
+    {% for et in expected_types %}
+    {
+        {"{{ et.name }}", {{ et.name | length }}},
+        {{ et.kind }},
+        {{ et.enc }},
+        {{ et.record_size_expr }},
+        {{ et.record_align_expr }},
+        {{ "ASDL_TYPE_FLAG_STABLE" if et.stable else "0" }},
+        {{ et.ctors | length }},
+        {{ et.fields | length }},
+        {{ "detail::" ~ et.ctors_static if et.ctors else "nullptr" }},
+        {{ "detail::" ~ et.fields_static if et.fields else "nullptr" }},
+    },
+    {% endfor %}
+{{ "}}" }};
+
+using PortTable = dbt_asdl::PortTable<port::PORT_COUNT>;
+
+inline std::optional<PortTable> bind_schema(
+    const dbt_asdl::FlatSchema& schema,
+    std::string* err_out = nullptr
+) {
+    return PortTable::bind(
+        schema,
+        ABI_VERSION,
+        EXPECTED_TYPES.data(),
+        EXPECTED_TYPES.size(),
+        port::PORT_TYPE_NAMES,
+        err_out
+    );
+}
+
+inline std::optional<PortTable> bind_dialect(
+    const dbt_asdl::FlatDialect& dialect,
+    std::string* err_out = nullptr
+) {
+    if (dialect.schema == nullptr) {
+        if (err_out != nullptr) {
+            *err_out = "null schema";
+        }
+        return std::nullopt;
+    }
+    return bind_schema(*dialect.schema, err_out);
+}
+{% endif %}
 {% if sum_views or projections %}
 
 // Node views (@stable views tolerate schema drift; unmarked views require SCHEMA_HASH)

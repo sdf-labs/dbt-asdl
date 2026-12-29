@@ -649,4 +649,47 @@ module Nested {
         );
         assert!(!flat.contains("crate::"));
     }
+
+    #[test]
+    fn emits_zero_port_and_seq_elem_enc_expected_tables() {
+        let spec = r#"
+module ZeroPortAndSeq {
+  span = (int start, int end)
+  @stable
+  op = Add | Sub
+  prop = (string k, expr? v)
+  expr = Lit(int n)
+  @stable
+  pair = (string key, int? value, op tag)
+  @stable
+  holder = (span* spans, prop* props, expr* exprs)
+}
+"#;
+        let module = parse_str(spec).unwrap();
+        let flat =
+            generate_flat_from_module(&module, "zp.asdl", fnv1a64(b"")).expect("flat Rust codegen");
+        let cpp = generate_cpp_flat_from_module(&module, "zp.asdl", fnv1a64(b""))
+            .expect("flat C++ codegen");
+
+        assert!(flat.contains("pub const PORT_COUNT: usize = 2;"));
+        assert!(flat.contains("elem_enc: dbt_asdl::FlatEnc::InlineNode as u8,"));
+        assert!(flat.contains("elem_enc: dbt_asdl::FlatEnc::Node as u8,"));
+        assert_eq!(
+            flat.matches("        name: dbt_asdl::AsdlStr::from_static(\"op\"),")
+                .count(),
+            1
+        );
+        assert!(cpp.contains("ASDL_ENC_INLINE_NODE"));
+        assert!(cpp.contains("ASDL_ENC_NODE"));
+
+        let no_ports = parse_str("module NoPorts { @stable pair = (string k, int? v) }").unwrap();
+        let no_ports_rs = generate_flat_from_module(&no_ports, "np.asdl", fnv1a64(b""))
+            .expect("zero-port flat Rust codegen");
+        let no_ports_cpp = generate_cpp_flat_from_module(&no_ports, "np.asdl", fnv1a64(b""))
+            .expect("zero-port flat C++ codegen");
+        assert!(no_ports_rs.contains("pub const PORT_COUNT: usize = 0;"));
+        assert!(no_ports_rs.contains("pub static EXPECTED_TYPES:"));
+        assert!(no_ports_cpp.contains("inline constexpr size_t PORT_COUNT = 0;"));
+        assert!(no_ports_cpp.contains("std::array<::AsdlStr, PORT_COUNT> PORT_TYPE_NAMES{};"));
+    }
 }

@@ -3,6 +3,8 @@
 
 #include <dbt_asdl/asdl.h>
 
+#include <array>
+
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -427,6 +429,9 @@ using FlatTree = ::AsdlTree;
 using FlatParseFn = ::AsdlParseFn;
 using FlatDialect = ::AsdlDialect;
 using FlatDialectBundle = ::AsdlDialectBundle;
+using ::AsdlExpectedField;
+using ::AsdlExpectedCtor;
+using ::AsdlExpectedType;
 
 enum class FlatEnc : uint8_t {
     Bool = ASDL_ENC_BOOL,
@@ -572,6 +577,100 @@ inline bool validate_schema(
     }
     return false;
 }
+
+inline bool validate_expected_types(
+    const FlatSchema& schema,
+    const AsdlExpectedType* expected,
+    size_t count,
+    std::string* err_out = nullptr
+) {
+    ::AsdlStr err{};
+    if (::asdl_validate_expected_types(
+            &schema, expected, count, err_out != nullptr ? &err : nullptr)) {
+        return true;
+    }
+    if (err_out != nullptr) {
+        err_out->assign(err.ptr != nullptr ? err.ptr : "", err.len);
+    }
+    return false;
+}
+
+inline bool resolve_type_names(
+    const FlatSchema& schema,
+    const ::AsdlStr* names,
+    size_t count,
+    uint16_t* out_indices,
+    std::string* err_out = nullptr
+) {
+    ::AsdlStr err{};
+    if (::asdl_resolve_type_names(
+            &schema, names, count, out_indices, err_out != nullptr ? &err : nullptr)) {
+        return true;
+    }
+    if (err_out != nullptr) {
+        err_out->assign(err.ptr != nullptr ? err.ptr : "", err.len);
+    }
+    return false;
+}
+
+template <size_t N>
+class PortTable {
+public:
+    static std::optional<PortTable<N>> bind(
+        const FlatSchema& schema,
+        uint32_t expected_abi_version,
+        const AsdlExpectedType* expected_types,
+        size_t expected_type_count,
+        const std::array<::AsdlStr, N>& port_type_names,
+        std::string* err_out = nullptr
+    ) {
+        if (!validate_schema(schema, expected_abi_version, err_out)) {
+            return std::nullopt;
+        }
+        if (!validate_expected_types(schema, expected_types, expected_type_count, err_out)) {
+            return std::nullopt;
+        }
+        std::array<uint16_t, N> indices{};
+        if (!resolve_type_names(schema, port_type_names.data(), N, indices.data(), err_out)) {
+            return std::nullopt;
+        }
+        for (size_t i = 0; i < N; ++i) {
+            uint16_t ty = indices[i];
+            uint8_t kind = schema.types[ty].kind;
+            if (kind != ASDL_TYPE_KIND_PRODUCT && kind != ASDL_TYPE_KIND_SUM) {
+                if (err_out != nullptr) {
+                    *err_out = "port target type is not a product or sum";
+                }
+                return std::nullopt;
+            }
+        }
+        return PortTable<N>(schema.abi_version, schema.schema_hash, indices);
+    }
+
+    constexpr size_t size() const noexcept { return N; }
+    constexpr size_t len() const noexcept { return N; }
+    constexpr bool empty() const noexcept { return N == 0; }
+    constexpr uint32_t abi_version() const noexcept { return abi_version_; }
+    constexpr uint64_t schema_hash() const noexcept { return schema_hash_; }
+    constexpr const std::array<uint16_t, N>& indices() const noexcept { return indices_; }
+
+    constexpr uint16_t operator[](size_t slot) const noexcept {
+        assert(slot < N);
+        return indices_[slot];
+    }
+
+private:
+    constexpr PortTable(
+        uint32_t abi_version,
+        uint64_t schema_hash,
+        std::array<uint16_t, N> indices
+    ) noexcept
+        : abi_version_(abi_version), schema_hash_(schema_hash), indices_(indices) {}
+
+    uint32_t abi_version_;
+    uint64_t schema_hash_;
+    std::array<uint16_t, N> indices_;
+};
 
 inline const FlatDialect* bundle_lookup(
     const FlatDialectBundle* bundle,
@@ -794,6 +893,32 @@ public:
     inline std::optional<Node> opt_port_node(
         OptPortRef port,
         std::string_view type_name
+    ) const noexcept;
+
+    template <size_t N>
+    inline std::optional<Node> port_node_bound(
+        const PortTable<N>& ports,
+        PortRef port,
+        size_t port_slot
+    ) const noexcept;
+
+    template <typename Target, size_t N>
+    inline std::optional<Node> port_node_bound(
+        const PortTable<N>& ports,
+        PortRef port
+    ) const noexcept;
+
+    template <size_t N>
+    inline std::optional<Node> opt_port_node_bound(
+        const PortTable<N>& ports,
+        OptPortRef port,
+        size_t port_slot
+    ) const noexcept;
+
+    template <typename Target, size_t N>
+    inline std::optional<Node> opt_port_node_bound(
+        const PortTable<N>& ports,
+        OptPortRef port
     ) const noexcept;
 
     inline std::string to_sexpr() const;
@@ -1128,6 +1253,56 @@ inline std::optional<Node> TreeView::opt_port_node(
         return std::nullopt;
     }
     return Node(node);
+}
+
+template <size_t N>
+inline std::optional<Node> TreeView::port_node_bound(
+    const PortTable<N>& ports,
+    PortRef port,
+    size_t port_slot
+) const noexcept {
+    if (raw_ == nullptr || raw_->schema == nullptr || port_slot >= N) {
+        return std::nullopt;
+    }
+    if (raw_->schema->abi_version != ports.abi_version() ||
+        raw_->schema->schema_hash != ports.schema_hash()) {
+        return std::nullopt;
+    }
+    ::AsdlNode node{};
+    if (!::asdl_port_node_by_index(raw_, port, ports[port_slot], &node)) {
+        return std::nullopt;
+    }
+    return Node(node);
+}
+
+template <typename Target, size_t N>
+inline std::optional<Node> TreeView::port_node_bound(
+    const PortTable<N>& ports,
+    PortRef port
+) const noexcept {
+    static_assert(Target::INDEX < N, "port target index out of bounds for PortTable");
+    return port_node_bound(ports, port, Target::INDEX);
+}
+
+template <size_t N>
+inline std::optional<Node> TreeView::opt_port_node_bound(
+    const PortTable<N>& ports,
+    OptPortRef port,
+    size_t port_slot
+) const noexcept {
+    if (port.is_none()) {
+        return std::nullopt;
+    }
+    return port_node_bound(ports, PortRef{port.ptr}, port_slot);
+}
+
+template <typename Target, size_t N>
+inline std::optional<Node> TreeView::opt_port_node_bound(
+    const PortTable<N>& ports,
+    OptPortRef port
+) const noexcept {
+    static_assert(Target::INDEX < N, "port target index out of bounds for PortTable");
+    return opt_port_node_bound(ports, port, Target::INDEX);
 }
 
 inline std::optional<Value> Node::field(std::string_view name) const noexcept {

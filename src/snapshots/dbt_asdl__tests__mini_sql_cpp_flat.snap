@@ -306,6 +306,286 @@ static_assert(
 
 } // namespace stable
 
+// Dense @stable port slots, expected-layout tables, and load-time binding.
+namespace port {
+
+inline constexpr size_t PORT_COUNT = 1;
+
+struct Expr {
+    static constexpr size_t INDEX = 0;
+    static constexpr std::string_view TYPE_NAME = "expr";
+};
+
+inline constexpr std::array<::AsdlStr, PORT_COUNT> PORT_TYPE_NAMES = {{
+    {"expr", 4},
+}};
+
+} // namespace port
+
+namespace detail {
+
+inline constexpr ::AsdlExpectedField EXPECTED_FIELDS_T0_C0[4] = {
+    {
+        {"span", 4},
+        {"span", 4},
+        static_cast<uint16_t>(offsetof(::mini_sql::data_type::Int, span)),
+        ASDL_ENC_INLINE_NODE,
+        ASDL_FIELD_FLAG_ATTR,
+        ASDL_NONE_U8,
+    },
+    {
+        {"nullable", 8},
+        {"bool", 4},
+        static_cast<uint16_t>(offsetof(::mini_sql::data_type::Int, nullable)),
+        ASDL_ENC_BOOL,
+        ASDL_FIELD_FLAG_ATTR,
+        ASDL_NONE_U8,
+    },
+    {
+        {"unsigned", 8},
+        {"bool", 4},
+        static_cast<uint16_t>(offsetof(::mini_sql::data_type::Int, unsigned_)),
+        ASDL_ENC_OPT_BOOL,
+        0,
+        ASDL_NONE_U8,
+    },
+    {
+        {"width", 5},
+        {"byte", 4},
+        static_cast<uint16_t>(offsetof(::mini_sql::data_type::Int, width)),
+        ASDL_ENC_OPT_BYTE,
+        0,
+        ASDL_NONE_U8,
+    },
+};
+
+inline constexpr ::AsdlExpectedField EXPECTED_FIELDS_T0_C1[2] = {
+    {
+        {"span", 4},
+        {"span", 4},
+        static_cast<uint16_t>(offsetof(::mini_sql::data_type::Bool, span)),
+        ASDL_ENC_INLINE_NODE,
+        ASDL_FIELD_FLAG_ATTR,
+        ASDL_NONE_U8,
+    },
+    {
+        {"nullable", 8},
+        {"bool", 4},
+        static_cast<uint16_t>(offsetof(::mini_sql::data_type::Bool, nullable)),
+        ASDL_ENC_BOOL,
+        ASDL_FIELD_FLAG_ATTR,
+        ASDL_NONE_U8,
+    },
+};
+
+inline constexpr ::AsdlExpectedCtor EXPECTED_CTORS_T0[2] = {
+    {
+        {"Int", 3},
+        0,
+        static_cast<uint16_t>(sizeof(::mini_sql::data_type::Int)),
+        4,
+        EXPECTED_FIELDS_T0_C0,
+    },
+    {
+        {"Bool", 4},
+        1,
+        static_cast<uint16_t>(sizeof(::mini_sql::data_type::Bool)),
+        2,
+        EXPECTED_FIELDS_T0_C1,
+    },
+};
+
+inline constexpr ::AsdlExpectedField EXPECTED_FIELDS_T1[3] = {
+    {
+        {"when", 4},
+        {"expr", 4},
+        static_cast<uint16_t>(offsetof(::mini_sql::WhenThen, when)),
+        ASDL_ENC_NODE,
+        0,
+        ASDL_NONE_U8,
+    },
+    {
+        {"then", 4},
+        {"expr", 4},
+        static_cast<uint16_t>(offsetof(::mini_sql::WhenThen, then)),
+        ASDL_ENC_NODE,
+        0,
+        ASDL_NONE_U8,
+    },
+    {
+        {"op", 2},
+        {"bin_op", 6},
+        static_cast<uint16_t>(offsetof(::mini_sql::WhenThen, op)),
+        ASDL_ENC_OPT_SIMPLE_SUM,
+        0,
+        ASDL_NONE_U8,
+    },
+};
+
+inline constexpr ::AsdlExpectedField EXPECTED_FIELDS_T2[3] = {
+    {
+        {"lineno", 6},
+        {"int", 3},
+        static_cast<uint16_t>(offsetof(::mini_sql::CodeLocation, lineno)),
+        ASDL_ENC_OPT_INT,
+        0,
+        ASDL_NONE_U8,
+    },
+    {
+        {"col_offset", 10},
+        {"int", 3},
+        static_cast<uint16_t>(offsetof(::mini_sql::CodeLocation, col_offset)),
+        ASDL_ENC_OPT_INT,
+        0,
+        ASDL_NONE_U8,
+    },
+    {
+        {"index", 5},
+        {"long", 4},
+        static_cast<uint16_t>(offsetof(::mini_sql::CodeLocation, index)),
+        ASDL_ENC_OPT_LONG,
+        0,
+        ASDL_NONE_U8,
+    },
+};
+
+inline constexpr ::AsdlExpectedField EXPECTED_FIELDS_T3[2] = {
+    {
+        {"start", 5},
+        {"code_location", 13},
+        static_cast<uint16_t>(offsetof(::mini_sql::Span, start)),
+        ASDL_ENC_INLINE_NODE,
+        0,
+        ASDL_NONE_U8,
+    },
+    {
+        {"end", 3},
+        {"code_location", 13},
+        static_cast<uint16_t>(offsetof(::mini_sql::Span, end)),
+        ASDL_ENC_INLINE_NODE,
+        0,
+        ASDL_NONE_U8,
+    },
+};
+
+inline constexpr ::AsdlExpectedCtor EXPECTED_CTORS_T4[3] = {
+    {
+        {"Add", 3},
+        0,
+        ASDL_NONE_U16,
+        0,
+        nullptr,
+    },
+    {
+        {"Sub", 3},
+        1,
+        ASDL_NONE_U16,
+        0,
+        nullptr,
+    },
+    {
+        {"Eq", 2},
+        2,
+        ASDL_NONE_U16,
+        0,
+        nullptr,
+    },
+};
+
+} // namespace detail
+
+inline constexpr std::array<::AsdlExpectedType, 5> EXPECTED_TYPES = {{
+    {
+        {"data_type", 9},
+        ASDL_TYPE_KIND_SUM,
+        ASDL_ENC_NODE,
+        0,
+        0,
+        ASDL_TYPE_FLAG_STABLE,
+        2,
+        0,
+        detail::EXPECTED_CTORS_T0,
+        nullptr,
+    },
+    {
+        {"when_then", 9},
+        ASDL_TYPE_KIND_PRODUCT,
+        ASDL_ENC_NODE,
+        static_cast<uint16_t>(sizeof(::mini_sql::WhenThen)),
+        static_cast<uint8_t>(alignof(::mini_sql::WhenThen)),
+        ASDL_TYPE_FLAG_STABLE,
+        0,
+        3,
+        nullptr,
+        detail::EXPECTED_FIELDS_T1,
+    },
+    {
+        {"code_location", 13},
+        ASDL_TYPE_KIND_PRODUCT,
+        ASDL_ENC_INLINE_NODE,
+        static_cast<uint16_t>(sizeof(::mini_sql::CodeLocation)),
+        static_cast<uint8_t>(alignof(::mini_sql::CodeLocation)),
+        0,
+        0,
+        3,
+        nullptr,
+        detail::EXPECTED_FIELDS_T2,
+    },
+    {
+        {"span", 4},
+        ASDL_TYPE_KIND_PRODUCT,
+        ASDL_ENC_INLINE_NODE,
+        static_cast<uint16_t>(sizeof(::mini_sql::Span)),
+        static_cast<uint8_t>(alignof(::mini_sql::Span)),
+        0,
+        0,
+        2,
+        nullptr,
+        detail::EXPECTED_FIELDS_T3,
+    },
+    {
+        {"bin_op", 6},
+        ASDL_TYPE_KIND_SIMPLE_SUM,
+        ASDL_ENC_SIMPLE_SUM,
+        0,
+        0,
+        0,
+        3,
+        0,
+        detail::EXPECTED_CTORS_T4,
+        nullptr,
+    },
+}};
+
+using PortTable = dbt_asdl::PortTable<port::PORT_COUNT>;
+
+inline std::optional<PortTable> bind_schema(
+    const dbt_asdl::FlatSchema& schema,
+    std::string* err_out = nullptr
+) {
+    return PortTable::bind(
+        schema,
+        ABI_VERSION,
+        EXPECTED_TYPES.data(),
+        EXPECTED_TYPES.size(),
+        port::PORT_TYPE_NAMES,
+        err_out
+    );
+}
+
+inline std::optional<PortTable> bind_dialect(
+    const dbt_asdl::FlatDialect& dialect,
+    std::string* err_out = nullptr
+) {
+    if (dialect.schema == nullptr) {
+        if (err_out != nullptr) {
+            *err_out = "null schema";
+        }
+        return std::nullopt;
+    }
+    return bind_schema(*dialect.schema, err_out);
+}
+
 // Node views (@stable views tolerate schema drift; unmarked views require SCHEMA_HASH)
 // and exact-schema fast-path TreeView root projections.
 
