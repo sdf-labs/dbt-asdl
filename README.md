@@ -36,10 +36,10 @@ The `runtime` feature supports `wasm32` targets, for example `wasm32-wasip1` and
 
 ```toml
 [dependencies]
-dbt-asdl = "2.0"
+dbt-asdl = "3.0"
 
 [build-dependencies]
-dbt-asdl = { version = "2.0", default-features = false, features = ["codegen"] }
+dbt-asdl = { version = "3.0", default-features = false, features = ["codegen"] }
 ```
 
 2. Call `dbt_asdl::codegen::rust::generate_trees` from `build.rs`:
@@ -283,11 +283,11 @@ When Cargo drives the build, use `build.rs` and the `cc` crate.
 
 ```toml
 [dependencies]
-dbt-asdl = "2.0"
+dbt-asdl = "3.0"
 
 [build-dependencies]
 cc = "1"
-dbt-asdl = { version = "2.0", default-features = false, features = ["codegen"] }
+dbt-asdl = { version = "3.0", default-features = false, features = ["codegen"] }
 ```
 
 2. Generate the Rust AST, the flat Rust ABI, the C/C++ runtime headers, and the flat C++ header in `build.rs`:
