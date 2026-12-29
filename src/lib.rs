@@ -31,6 +31,12 @@
 //! # fn main() {}
 //! ```
 
+#[cfg(all(feature = "loader", not(any(unix, windows))))]
+compile_error!(
+    "the `loader` feature needs dynamic libraries and supports only unix and windows targets. \
+     Disable `loader` for this target."
+);
+
 #[cfg(feature = "runtime")]
 mod arena;
 #[cfg(feature = "codegen")]

@@ -949,6 +949,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(panic = "unwind"), ignore = "needs panic=unwind")]
     fn arena_allocation_limit_panics_publicly_and_unwinds_silently_for_ffi() {
         let public = Arena::with_limit(64);
         assert_eq!(public.allocation_limit(), Some(64));
