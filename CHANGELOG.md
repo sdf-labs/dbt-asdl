@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.0](https://github.com/sdf-labs/dbt-asdl/compare/v2.1.2...v3.0.0) - 2026-12-29
+
+### Added
+
+- add load-time @stable validation, O(1) PortRef binding, and C ABI docs ([#46](https://github.com/sdf-labs/dbt-asdl/pull/46))
+- generate cbindgen C ABI header asdl.h with inline C runtime ([#44](https://github.com/sdf-labs/dbt-asdl/pull/44))
+- [**breaking**] finalize binary C ABI v3 descriptors, diagnostics, parse options, and bundles ([#43](https://github.com/sdf-labs/dbt-asdl/pull/43))
+- [**breaking**] gate runtime, loader, and codegen behind Cargo features ([#42](https://github.com/sdf-labs/dbt-asdl/pull/42))
+- [**breaking**] export #[repr(C)] arena AST directly through C ABI v3 ([#40](https://github.com/sdf-labs/dbt-asdl/pull/40))
+
+### Other
+
+- test runtime feature on wasm32-wasip1 under wasmtime ([#47](https://github.com/sdf-labs/dbt-asdl/pull/47))
+- rebase C++ flat_runtime.hpp onto C ABI header asdl.h ([#45](https://github.com/sdf-labs/dbt-asdl/pull/45))
+
 ## [2.1.2](https://github.com/sdf-labs/dbt-asdl/compare/v2.1.1...v2.1.2) - 2026-12-24
 
 ### Fixed
