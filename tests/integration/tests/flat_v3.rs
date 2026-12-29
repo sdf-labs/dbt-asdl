@@ -488,6 +488,10 @@ unsafe extern "C" {
     fn cpp_inspect_borrowed_const_tree(raw: *const dbt_asdl::FlatTree) -> i32;
 
     fn cpp_test_schema_drift_guards(exact_raw: *const dbt_asdl::FlatTree) -> i32;
+
+    fn cpp_test_bundle_diagnostics_and_parse_modes(
+        bundle: *const dbt_asdl::FlatDialectBundle,
+    ) -> i32;
 }
 
 #[test]
@@ -612,6 +616,10 @@ fn cpp_shim_inspects_and_walks_v3_arena_tree() {
     assert_eq!(unsafe { cpp_inspect_borrowed_const_tree(owned_tree.as_raw()) }, 0);
     assert_eq!(unsafe { cpp_test_schema_drift_guards(owned_tree.as_raw()) }, 0);
     assert_eq!(owned_tree.to_sexpr(), expected_sexpr);
+
+    let bundle_ptr = exported_mini::sql_dialects_inproc();
+    let rc = unsafe { cpp_test_bundle_diagnostics_and_parse_modes(bundle_ptr) };
+    assert_eq!(rc, 0, "cpp_test_bundle_diagnostics_and_parse_modes failed with code {rc}");
 }
 
 #[repr(C)]

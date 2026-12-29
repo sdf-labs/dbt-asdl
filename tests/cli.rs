@@ -13,6 +13,10 @@ fn cpp_runtime_header_emission_via_api_and_cli() {
         std::fs::read_to_string(&written).unwrap(),
         dbt_asdl::codegen::cpp::FLAT_RUNTIME_HPP
     );
+    assert_eq!(
+        std::fs::read_to_string(api_include.join("dbt_asdl/asdl.h")).unwrap(),
+        dbt_asdl::codegen::c::ASDL_H
+    );
 
     let cli_include = base_dir.join("cli_include");
     let status = std::process::Command::new(env!("CARGO_BIN_EXE_dbt-asdl"))
@@ -26,6 +30,8 @@ fn cpp_runtime_header_emission_via_api_and_cli() {
         std::fs::read_to_string(&cli_header).unwrap(),
         dbt_asdl::codegen::cpp::FLAT_RUNTIME_HPP
     );
+    let cli_c_header = cli_include.join("dbt_asdl/asdl.h");
+    assert_eq!(std::fs::read_to_string(&cli_c_header).unwrap(), dbt_asdl::codegen::c::ASDL_H);
 
     let asdl_path =
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mini_sql.asdl");

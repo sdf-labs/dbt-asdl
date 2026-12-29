@@ -75,6 +75,8 @@ if(DBT_ASDL_CPP_SHIM AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/flat_cpp.cpp"
 endif()
 
 install(
-    DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include/dbt_asdl"
-    DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
+    FILES
+        "${CMAKE_CURRENT_SOURCE_DIR}/include/dbt_asdl/asdl.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include/dbt_asdl/flat_runtime.hpp"
+    DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/dbt_asdl"
 )

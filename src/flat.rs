@@ -42,10 +42,16 @@ pub fn write_c_runtime_header(include_dir: impl AsRef<Path>) -> std::io::Result<
 /// The C++17 header source for the host-side `Tree` wrapper of `FlatTree`.
 pub const FLAT_RUNTIME_HPP: &str = include_str!("../include/dbt_asdl/flat_runtime.hpp");
 
-/// Writes `<include_dir>/dbt_asdl/flat_runtime.hpp` and returns the file path.
+/// Writes `<include_dir>/dbt_asdl/asdl.h` and `<include_dir>/dbt_asdl/flat_runtime.hpp`,
+/// and returns the path to `flat_runtime.hpp`.
 ///
 /// Pass `include_dir` to the C++ compiler include path so that C++ sources
 /// can use `#include <dbt_asdl/flat_runtime.hpp>`.
+///
+/// # Errors
+///
+/// If the function cannot create the directory or write either header file,
+/// it returns an I/O error.
 ///
 /// # Examples
 ///
@@ -57,12 +63,16 @@ pub const FLAT_RUNTIME_HPP: &str = include_str!("../include/dbt_asdl/flat_runtim
 /// let header = dbt_asdl::codegen::cpp::write_runtime_header(&include_dir)?;
 /// assert_eq!(header, include_dir.join("dbt_asdl/flat_runtime.hpp"));
 /// assert_eq!(std::fs::read_to_string(&header)?, dbt_asdl::codegen::cpp::FLAT_RUNTIME_HPP);
+/// assert_eq!(
+///     std::fs::read_to_string(include_dir.join("dbt_asdl/asdl.h"))?,
+///     dbt_asdl::codegen::c::ASDL_H
+/// );
 /// std::fs::remove_dir_all(&include_dir)?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
 pub fn write_runtime_header(include_dir: impl AsRef<Path>) -> std::io::Result<PathBuf> {
+    write_c_runtime_header(&include_dir)?;
     let sub_dir = include_dir.as_ref().join("dbt_asdl");
-    fs::create_dir_all(&sub_dir)?;
     let header_path = sub_dir.join("flat_runtime.hpp");
     fs::write(&header_path, FLAT_RUNTIME_HPP)?;
     Ok(header_path)
