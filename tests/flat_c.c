@@ -421,12 +421,12 @@ int32_t c_test_schema_reflection(const AsdlSchema *schema, uint32_t expected_abi
   }
 
   {
-    static const char bad_utf8_strings[2] = {(char)0xFF, (char)0x80};
+    static const uint8_t bad_utf8_strings[2] = {0xFFu, 0x80u};
     memset(&bad, 0, sizeof(bad));
     bad.runtime_abi_version = ASDL_RUNTIME_ABI_VERSION;
     bad.abi_version = expected_abi_version;
     bad.strings_len = 2u;
-    bad.strings = bad_utf8_strings;
+    bad.strings = (const char *)bad_utf8_strings;
     bad.module_name.off = 0u;
     bad.module_name.len = 2u;
     if (asdl_validate_schema(&bad, expected_abi_version, &err) || err.len == 0u) {
