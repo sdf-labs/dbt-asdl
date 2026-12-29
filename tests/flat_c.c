@@ -13,9 +13,12 @@ _Static_assert(sizeof(AsdlCtorInfo) == 14 && _Alignof(AsdlCtorInfo) == 2,
                "AsdlCtorInfo layout");
 _Static_assert(sizeof(AsdlTypeInfo) == 18 && _Alignof(AsdlTypeInfo) == 2,
                "AsdlTypeInfo layout");
-_Static_assert(sizeof(AsdlLocation) == 16 && _Alignof(AsdlLocation) == 8,
+_Static_assert(sizeof(AsdlLocation) == 16 && _Alignof(AsdlLocation) == _Alignof(AsdlOptLong),
                "AsdlLocation layout");
-_Static_assert(sizeof(AsdlSpan) == 32 && _Alignof(AsdlSpan) == 8, "AsdlSpan layout");
+_Static_assert(sizeof(AsdlSpan) == 32 && _Alignof(AsdlSpan) == _Alignof(AsdlOptLong),
+               "AsdlSpan layout");
+_Static_assert(sizeof(AsdlEnc) == 1 && sizeof(AsdlTypeKind) == 1 && sizeof(AsdlValueKind) == 1,
+               "1-byte tag typedefs");
 _Static_assert(sizeof(void *) != 8 ||
                    (sizeof(AsdlSchema) == 64 && sizeof(AsdlDiagnostic) == 56 &&
                     sizeof(AsdlParseOptions) == 16 && sizeof(AsdlTree) == 48 &&
@@ -504,6 +507,42 @@ int32_t c_walk_and_summarize(const AsdlTree *tree, CWalkSummary *out) {
   }
   if (asdl_seq_get(&cases_val.data.seq, 99u, &missing_val)) {
     return 15;
+  }
+
+  /* Verify @stable port_node and opt_port_node resolution. */
+  {
+    AsdlValue when_val;
+    AsdlPortRef port;
+    AsdlPortRef null_port;
+    AsdlOptPortRef opt_port;
+    AsdlOptPortRef null_opt_port;
+    AsdlNode resolved;
+    AsdlStr ctor_name;
+    if (!asdl_node_field_by_name(&wt1_val.data.node, "when", 4u, &when_val) ||
+        when_val.kind != ASDL_VALUE_KIND_NODE) {
+      return 16;
+    }
+    port.ptr = when_val.data.node.ptr;
+    null_port.ptr = NULL;
+    opt_port.ptr = when_val.data.node.ptr;
+    null_opt_port.ptr = NULL;
+    if (!asdl_port_node(tree, port, "expr", 4u, &resolved) ||
+        resolved.ptr != when_val.data.node.ptr || !asdl_node_ctor_name(&resolved, &ctor_name) ||
+        !str_eq_lit(ctor_name, "Identifier")) {
+      return 17;
+    }
+    if (asdl_port_node(tree, port, "missing", 7u, &resolved) ||
+        asdl_port_node(tree, port, "string", 6u, &resolved) ||
+        asdl_port_node(tree, null_port, "expr", 4u, &resolved)) {
+      return 18;
+    }
+    if (!asdl_opt_port_node(tree, opt_port, "expr", 4u, &resolved) ||
+        resolved.ptr != when_val.data.node.ptr) {
+      return 19;
+    }
+    if (asdl_opt_port_node(tree, null_opt_port, "expr", 4u, &resolved)) {
+      return 20;
+    }
   }
 
   return walk_node_recursive(&root, out);

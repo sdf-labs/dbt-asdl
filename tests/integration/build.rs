@@ -56,13 +56,16 @@ fn main() {
     dbt_asdl::codegen::c::write_runtime_header(&c_include_dir)
         .expect("failed to emit dbt_asdl/asdl.h");
 
-    cc::Build::new()
+    let mut c_build = cc::Build::new();
+    c_build
         .std("c11")
-        .flag_if_supported("-Wall")
-        .flag_if_supported("-Wextra")
-        .flag_if_supported("-Wpedantic")
-        .flag_if_supported("-Werror")
+        .warnings(true)
+        .extra_warnings(true)
+        .warnings_into_errors(true)
         .include(&c_include_dir)
-        .file(&c_path)
-        .compile("flat_c_shim");
+        .file(&c_path);
+    if !c_build.get_compiler().is_like_msvc() {
+        c_build.flag("-Wpedantic");
+    }
+    c_build.compile("flat_c_shim");
 }

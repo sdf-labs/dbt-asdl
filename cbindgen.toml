@@ -763,12 +763,16 @@ static inline AsdlValue asdl_read_field(const AsdlTree *tree,
       val.kind = ASDL_VALUE_KIND_STR;
       val.data.str_val = asdl_read_str_(p);
       break;
-    case ASDL_ENC_NODE:
-      val.kind = ASDL_VALUE_KIND_NODE;
-      val.data.node.tree = tree;
-      val.data.node.ptr = asdl_read_ptr_(p);
-      val.data.node.type_index = field->type_index;
+    case ASDL_ENC_NODE: {
+      const uint8_t *child = asdl_read_ptr_(p);
+      if (child != NULL) {
+        val.kind = ASDL_VALUE_KIND_NODE;
+        val.data.node.tree = tree;
+        val.data.node.ptr = child;
+        val.data.node.type_index = field->type_index;
+      }
       break;
+    }
     case ASDL_ENC_INLINE_NODE:
       val.kind = ASDL_VALUE_KIND_NODE;
       val.data.node.tree = tree;
@@ -952,17 +956,60 @@ static inline bool asdl_seq_get(const AsdlSeqView *seq, uint32_t index, AsdlValu
       val.data.node.ptr = p;
       val.data.node.type_index = seq->elem_type;
       break;
-    case ASDL_ENC_NODE:
+    case ASDL_ENC_NODE: {
+      const uint8_t *child = asdl_read_ptr_(p);
+      if (child == NULL) {
+        return false;
+      }
       val.kind = ASDL_VALUE_KIND_NODE;
       val.data.node.tree = seq->tree;
-      val.data.node.ptr = asdl_read_ptr_(p);
+      val.data.node.ptr = child;
       val.data.node.type_index = seq->elem_type;
       break;
+    }
     default:
       return false;
   }
   *out_val = val;
   return true;
+}
+
+/* Resolves a non-null `@stable` port reference to a node cursor by ASDL type name. */
+static inline bool asdl_port_node(const AsdlTree *tree,
+                                  AsdlPortRef port,
+                                  const char *type_name,
+                                  size_t type_name_len,
+                                  AsdlNode *out_node) {
+  uint16_t ty = 0u;
+  uint8_t kind;
+  if (tree == NULL || tree->schema == NULL || port.ptr == NULL || out_node == NULL) {
+    return false;
+  }
+  if (!asdl_schema_type_by_name(tree->schema, type_name, type_name_len, &ty)) {
+    return false;
+  }
+  kind = tree->schema->types[ty].kind;
+  if (kind != ASDL_TYPE_KIND_PRODUCT && kind != ASDL_TYPE_KIND_SUM) {
+    return false;
+  }
+  out_node->tree = tree;
+  out_node->ptr = port.ptr;
+  out_node->type_index = ty;
+  return true;
+}
+
+/* Resolves an optional `@stable` port reference to a node cursor by ASDL type name. */
+static inline bool asdl_opt_port_node(const AsdlTree *tree,
+                                      AsdlOptPortRef port,
+                                      const char *type_name,
+                                      size_t type_name_len,
+                                      AsdlNode *out_node) {
+  AsdlPortRef non_null;
+  if (port.ptr == NULL) {
+    return false;
+  }
+  non_null.ptr = port.ptr;
+  return asdl_port_node(tree, non_null, type_name, type_name_len, out_node);
 }
 
 #endif /* DBT_ASDL_ASDL_H */
@@ -1001,7 +1048,27 @@ include = [
   "AsdlOptPortRef",
   "AsdlName",
   "AsdlEnc",
+  "ASDL_ENC_BOOL",
+  "ASDL_ENC_BYTE",
+  "ASDL_ENC_INT",
+  "ASDL_ENC_LONG",
+  "ASDL_ENC_SIMPLE_SUM",
+  "ASDL_ENC_STR",
+  "ASDL_ENC_NODE",
+  "ASDL_ENC_INLINE_NODE",
+  "ASDL_ENC_OPT_BOOL",
+  "ASDL_ENC_OPT_BYTE",
+  "ASDL_ENC_OPT_INT",
+  "ASDL_ENC_OPT_LONG",
+  "ASDL_ENC_OPT_SIMPLE_SUM",
+  "ASDL_ENC_OPT_STR",
+  "ASDL_ENC_OPT_NODE",
+  "ASDL_ENC_SEQ",
   "AsdlTypeKind",
+  "ASDL_TYPE_KIND_BUILTIN",
+  "ASDL_TYPE_KIND_SIMPLE_SUM",
+  "ASDL_TYPE_KIND_PRODUCT",
+  "ASDL_TYPE_KIND_SUM",
   "AsdlFieldInfo",
   "AsdlCtorInfo",
   "AsdlTypeInfo",
@@ -1019,10 +1086,15 @@ include = [
   "AsdlSeqView",
   "AsdlSimpleSumValue",
   "AsdlValueKind",
+  "ASDL_VALUE_KIND_NONE",
+  "ASDL_VALUE_KIND_BOOL",
+  "ASDL_VALUE_KIND_BYTE",
+  "ASDL_VALUE_KIND_INT",
+  "ASDL_VALUE_KIND_LONG",
+  "ASDL_VALUE_KIND_STR",
+  "ASDL_VALUE_KIND_SIMPLE_SUM",
+  "ASDL_VALUE_KIND_NODE",
+  "ASDL_VALUE_KIND_SEQ",
   "AsdlValueData",
   "AsdlValue",
 ]
-
-[enum]
-prefix_with_name = true
-rename_variants = "ScreamingSnakeCase"

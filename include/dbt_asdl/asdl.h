@@ -103,171 +103,149 @@
 #define ASDL_SEVERITY_NOTE 2
 
 /*
- Storage encoding of an AST field or sequence element.
+ 1-byte boolean (`0` or `1`).
  */
-enum AsdlEnc
-#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
-  : uint8_t
-#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
- {
-  /*
-   1-byte boolean (`0` or `1`).
-   */
-  ASDL_ENC_BOOL = 0,
-  /*
-   1-byte unsigned integer (`uint8_t`).
-   */
-  ASDL_ENC_BYTE = 1,
-  /*
-   4-byte signed integer (`int32_t`).
-   */
-  ASDL_ENC_INT = 2,
-  /*
-   8-byte signed integer (`int64_t`).
-   */
-  ASDL_ENC_LONG = 3,
-  /*
-   1-byte simple-sum discriminant (`uint8_t`).
-   */
-  ASDL_ENC_SIMPLE_SUM = 4,
-  /*
-   Borrowed UTF-8 slice (`AsdlStr`).
-   */
-  ASDL_ENC_STR = 5,
-  /*
-   Pointer to an arena-allocated child node (`const uint8_t *`).
-   */
-  ASDL_ENC_NODE = 6,
-  /*
-   Plain product stored inline at the field offset.
-   */
-  ASDL_ENC_INLINE_NODE = 7,
-  /*
-   Optional boolean (`AsdlOptBool`).
-   */
-  ASDL_ENC_OPT_BOOL = 8,
-  /*
-   Optional byte (`AsdlOptByte`).
-   */
-  ASDL_ENC_OPT_BYTE = 9,
-  /*
-   Optional 32-bit signed integer (`AsdlOptInt`).
-   */
-  ASDL_ENC_OPT_INT = 10,
-  /*
-   Optional 64-bit signed integer (`AsdlOptLong`).
-   */
-  ASDL_ENC_OPT_LONG = 11,
-  /*
-   Optional simple-sum discriminant (`ASDL_NONE_U8` for `None`).
-   */
-  ASDL_ENC_OPT_SIMPLE_SUM = 12,
-  /*
-   Optional UTF-8 slice (`AsdlOptStr`).
-   */
-  ASDL_ENC_OPT_STR = 13,
-  /*
-   Nullable pointer to a child node (`const uint8_t *`).
-   */
-  ASDL_ENC_OPT_NODE = 14,
-  /*
-   Inline-or-spilled `ArenaList` sequence.
-   */
-  ASDL_ENC_SEQ = 15,
-};
-#ifndef __cplusplus
-#if __STDC_VERSION__ >= 202311L
-typedef enum AsdlEnc AsdlEnc;
-#else
-typedef uint8_t AsdlEnc;
-#endif // __STDC_VERSION__ >= 202311L
-#endif // __cplusplus
+#define ASDL_ENC_BOOL 0
 
 /*
- Classification of a type entry in `AsdlSchema::types`.
+ 1-byte unsigned integer (`uint8_t`).
  */
-enum AsdlTypeKind
-#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
-  : uint8_t
-#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
- {
-  /*
-   Builtin scalar or string type.
-   */
-  ASDL_TYPE_KIND_BUILTIN = 0,
-  /*
-   Field-less sum type encoded as a `uint8_t` discriminant.
-   */
-  ASDL_TYPE_KIND_SIMPLE_SUM = 1,
-  /*
-   Product struct type.
-   */
-  ASDL_TYPE_KIND_PRODUCT = 2,
-  /*
-   Tagged union sum type.
-   */
-  ASDL_TYPE_KIND_SUM = 3,
-};
-#ifndef __cplusplus
-#if __STDC_VERSION__ >= 202311L
-typedef enum AsdlTypeKind AsdlTypeKind;
-#else
-typedef uint8_t AsdlTypeKind;
-#endif // __STDC_VERSION__ >= 202311L
-#endif // __cplusplus
+#define ASDL_ENC_BYTE 1
 
 /*
- Discriminant for an introspected `AsdlValue`.
+ 4-byte signed integer (`int32_t`).
  */
-enum AsdlValueKind
-#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
-  : uint8_t
-#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
- {
-  /*
-   Absent optional value.
-   */
-  ASDL_VALUE_KIND_NONE = 0,
-  /*
-   Boolean value in `data.bool_val`.
-   */
-  ASDL_VALUE_KIND_BOOL = 1,
-  /*
-   Unsigned byte value in `data.byte_val`.
-   */
-  ASDL_VALUE_KIND_BYTE = 2,
-  /*
-   32-bit signed integer in `data.int_val`.
-   */
-  ASDL_VALUE_KIND_INT = 3,
-  /*
-   64-bit signed integer in `data.long_val`.
-   */
-  ASDL_VALUE_KIND_LONG = 4,
-  /*
-   Borrowed UTF-8 string slice in `data.str_val`.
-   */
-  ASDL_VALUE_KIND_STR = 5,
-  /*
-   Simple-sum value in `data.simple_sum`.
-   */
-  ASDL_VALUE_KIND_SIMPLE_SUM = 6,
-  /*
-   Child AST node cursor in `data.node`.
-   */
-  ASDL_VALUE_KIND_NODE = 7,
-  /*
-   Lazy sequence view in `data.seq`.
-   */
-  ASDL_VALUE_KIND_SEQ = 8,
-};
-#ifndef __cplusplus
-#if __STDC_VERSION__ >= 202311L
-typedef enum AsdlValueKind AsdlValueKind;
-#else
-typedef uint8_t AsdlValueKind;
-#endif // __STDC_VERSION__ >= 202311L
-#endif // __cplusplus
+#define ASDL_ENC_INT 2
+
+/*
+ 8-byte signed integer (`int64_t`).
+ */
+#define ASDL_ENC_LONG 3
+
+/*
+ 1-byte simple-sum discriminant (`uint8_t`).
+ */
+#define ASDL_ENC_SIMPLE_SUM 4
+
+/*
+ Borrowed UTF-8 slice (`AsdlStr`).
+ */
+#define ASDL_ENC_STR 5
+
+/*
+ Pointer to an arena-allocated child node (`const uint8_t *`).
+ */
+#define ASDL_ENC_NODE 6
+
+/*
+ Plain product stored inline at the field offset.
+ */
+#define ASDL_ENC_INLINE_NODE 7
+
+/*
+ Optional boolean (`AsdlOptBool`).
+ */
+#define ASDL_ENC_OPT_BOOL 8
+
+/*
+ Optional byte (`AsdlOptByte`).
+ */
+#define ASDL_ENC_OPT_BYTE 9
+
+/*
+ Optional 32-bit signed integer (`AsdlOptInt`).
+ */
+#define ASDL_ENC_OPT_INT 10
+
+/*
+ Optional 64-bit signed integer (`AsdlOptLong`).
+ */
+#define ASDL_ENC_OPT_LONG 11
+
+/*
+ Optional simple-sum discriminant (`ASDL_NONE_U8` for `None`).
+ */
+#define ASDL_ENC_OPT_SIMPLE_SUM 12
+
+/*
+ Optional UTF-8 slice (`AsdlOptStr`).
+ */
+#define ASDL_ENC_OPT_STR 13
+
+/*
+ Nullable pointer to a child node (`const uint8_t *`).
+ */
+#define ASDL_ENC_OPT_NODE 14
+
+/*
+ Inline-or-spilled `ArenaList` sequence.
+ */
+#define ASDL_ENC_SEQ 15
+
+/*
+ Builtin scalar or string type.
+ */
+#define ASDL_TYPE_KIND_BUILTIN 0
+
+/*
+ Field-less sum type encoded as a `uint8_t` discriminant.
+ */
+#define ASDL_TYPE_KIND_SIMPLE_SUM 1
+
+/*
+ Product struct type.
+ */
+#define ASDL_TYPE_KIND_PRODUCT 2
+
+/*
+ Tagged union sum type.
+ */
+#define ASDL_TYPE_KIND_SUM 3
+
+/*
+ Absent optional value.
+ */
+#define ASDL_VALUE_KIND_NONE 0
+
+/*
+ Boolean value in `data.bool_val`.
+ */
+#define ASDL_VALUE_KIND_BOOL 1
+
+/*
+ Unsigned byte value in `data.byte_val`.
+ */
+#define ASDL_VALUE_KIND_BYTE 2
+
+/*
+ 32-bit signed integer in `data.int_val`.
+ */
+#define ASDL_VALUE_KIND_INT 3
+
+/*
+ 64-bit signed integer in `data.long_val`.
+ */
+#define ASDL_VALUE_KIND_LONG 4
+
+/*
+ Borrowed UTF-8 string slice in `data.str_val`.
+ */
+#define ASDL_VALUE_KIND_STR 5
+
+/*
+ Simple-sum value in `data.simple_sum`.
+ */
+#define ASDL_VALUE_KIND_SIMPLE_SUM 6
+
+/*
+ Child AST node cursor in `data.node`.
+ */
+#define ASDL_VALUE_KIND_NODE 7
+
+/*
+ Lazy sequence view in `data.seq`.
+ */
+#define ASDL_VALUE_KIND_SEQ 8
 
 /*
  Non-owning UTF-8 byte slice without a NUL terminator.
@@ -383,6 +361,16 @@ typedef struct AsdlName {
    */
   uint16_t len;
 } AsdlName;
+
+/*
+ Storage encoding of an AST field or sequence element (`ASDL_ENC_*`).
+ */
+typedef uint8_t AsdlEnc;
+
+/*
+ Classification of a type entry in `AsdlSchema::types` (`ASDL_TYPE_KIND_*`).
+ */
+typedef uint8_t AsdlTypeKind;
 
 /*
  Descriptor for one field of a product or compound sum constructor.
@@ -781,6 +769,11 @@ typedef struct AsdlSimpleSumValue {
    */
   uint8_t value;
 } AsdlSimpleSumValue;
+
+/*
+ Discriminant for an introspected `AsdlValue` (`ASDL_VALUE_KIND_*`).
+ */
+typedef uint8_t AsdlValueKind;
 
 /*
  Payload union carried by `AsdlValue`.
@@ -1570,12 +1563,16 @@ static inline AsdlValue asdl_read_field(const AsdlTree *tree,
       val.kind = ASDL_VALUE_KIND_STR;
       val.data.str_val = asdl_read_str_(p);
       break;
-    case ASDL_ENC_NODE:
-      val.kind = ASDL_VALUE_KIND_NODE;
-      val.data.node.tree = tree;
-      val.data.node.ptr = asdl_read_ptr_(p);
-      val.data.node.type_index = field->type_index;
+    case ASDL_ENC_NODE: {
+      const uint8_t *child = asdl_read_ptr_(p);
+      if (child != NULL) {
+        val.kind = ASDL_VALUE_KIND_NODE;
+        val.data.node.tree = tree;
+        val.data.node.ptr = child;
+        val.data.node.type_index = field->type_index;
+      }
       break;
+    }
     case ASDL_ENC_INLINE_NODE:
       val.kind = ASDL_VALUE_KIND_NODE;
       val.data.node.tree = tree;
@@ -1759,17 +1756,60 @@ static inline bool asdl_seq_get(const AsdlSeqView *seq, uint32_t index, AsdlValu
       val.data.node.ptr = p;
       val.data.node.type_index = seq->elem_type;
       break;
-    case ASDL_ENC_NODE:
+    case ASDL_ENC_NODE: {
+      const uint8_t *child = asdl_read_ptr_(p);
+      if (child == NULL) {
+        return false;
+      }
       val.kind = ASDL_VALUE_KIND_NODE;
       val.data.node.tree = seq->tree;
-      val.data.node.ptr = asdl_read_ptr_(p);
+      val.data.node.ptr = child;
       val.data.node.type_index = seq->elem_type;
       break;
+    }
     default:
       return false;
   }
   *out_val = val;
   return true;
+}
+
+/* Resolves a non-null `@stable` port reference to a node cursor by ASDL type name. */
+static inline bool asdl_port_node(const AsdlTree *tree,
+                                  AsdlPortRef port,
+                                  const char *type_name,
+                                  size_t type_name_len,
+                                  AsdlNode *out_node) {
+  uint16_t ty = 0u;
+  uint8_t kind;
+  if (tree == NULL || tree->schema == NULL || port.ptr == NULL || out_node == NULL) {
+    return false;
+  }
+  if (!asdl_schema_type_by_name(tree->schema, type_name, type_name_len, &ty)) {
+    return false;
+  }
+  kind = tree->schema->types[ty].kind;
+  if (kind != ASDL_TYPE_KIND_PRODUCT && kind != ASDL_TYPE_KIND_SUM) {
+    return false;
+  }
+  out_node->tree = tree;
+  out_node->ptr = port.ptr;
+  out_node->type_index = ty;
+  return true;
+}
+
+/* Resolves an optional `@stable` port reference to a node cursor by ASDL type name. */
+static inline bool asdl_opt_port_node(const AsdlTree *tree,
+                                      AsdlOptPortRef port,
+                                      const char *type_name,
+                                      size_t type_name_len,
+                                      AsdlNode *out_node) {
+  AsdlPortRef non_null;
+  if (port.ptr == NULL) {
+    return false;
+  }
+  non_null.ptr = port.ptr;
+  return asdl_port_node(tree, non_null, type_name, type_name_len, out_node);
 }
 
 #endif /* DBT_ASDL_ASDL_H */

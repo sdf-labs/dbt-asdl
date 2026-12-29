@@ -147,57 +147,53 @@ pub struct AsdlName {
     pub len: u16,
 }
 
-/// Storage encoding of an AST field or sequence element.
-#[repr(u8)]
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum AsdlEnc {
-    /// 1-byte boolean (`0` or `1`).
-    Bool = 0,
-    /// 1-byte unsigned integer (`uint8_t`).
-    Byte = 1,
-    /// 4-byte signed integer (`int32_t`).
-    Int = 2,
-    /// 8-byte signed integer (`int64_t`).
-    Long = 3,
-    /// 1-byte simple-sum discriminant (`uint8_t`).
-    SimpleSum = 4,
-    /// Borrowed UTF-8 slice (`AsdlStr`).
-    Str = 5,
-    /// Pointer to an arena-allocated child node (`const uint8_t *`).
-    Node = 6,
-    /// Plain product stored inline at the field offset.
-    InlineNode = 7,
-    /// Optional boolean (`AsdlOptBool`).
-    OptBool = 8,
-    /// Optional byte (`AsdlOptByte`).
-    OptByte = 9,
-    /// Optional 32-bit signed integer (`AsdlOptInt`).
-    OptInt = 10,
-    /// Optional 64-bit signed integer (`AsdlOptLong`).
-    OptLong = 11,
-    /// Optional simple-sum discriminant (`ASDL_NONE_U8` for `None`).
-    OptSimpleSum = 12,
-    /// Optional UTF-8 slice (`AsdlOptStr`).
-    OptStr = 13,
-    /// Nullable pointer to a child node (`const uint8_t *`).
-    OptNode = 14,
-    /// Inline-or-spilled `ArenaList` sequence.
-    Seq = 15,
-}
+/// Storage encoding of an AST field or sequence element (`ASDL_ENC_*`).
+pub type AsdlEnc = u8;
 
-/// Classification of a type entry in `AsdlSchema::types`.
-#[repr(u8)]
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum AsdlTypeKind {
-    /// Builtin scalar or string type.
-    Builtin = 0,
-    /// Field-less sum type encoded as a `uint8_t` discriminant.
-    SimpleSum = 1,
-    /// Product struct type.
-    Product = 2,
-    /// Tagged union sum type.
-    Sum = 3,
-}
+/// 1-byte boolean (`0` or `1`).
+pub const ASDL_ENC_BOOL: u8 = 0;
+/// 1-byte unsigned integer (`uint8_t`).
+pub const ASDL_ENC_BYTE: u8 = 1;
+/// 4-byte signed integer (`int32_t`).
+pub const ASDL_ENC_INT: u8 = 2;
+/// 8-byte signed integer (`int64_t`).
+pub const ASDL_ENC_LONG: u8 = 3;
+/// 1-byte simple-sum discriminant (`uint8_t`).
+pub const ASDL_ENC_SIMPLE_SUM: u8 = 4;
+/// Borrowed UTF-8 slice (`AsdlStr`).
+pub const ASDL_ENC_STR: u8 = 5;
+/// Pointer to an arena-allocated child node (`const uint8_t *`).
+pub const ASDL_ENC_NODE: u8 = 6;
+/// Plain product stored inline at the field offset.
+pub const ASDL_ENC_INLINE_NODE: u8 = 7;
+/// Optional boolean (`AsdlOptBool`).
+pub const ASDL_ENC_OPT_BOOL: u8 = 8;
+/// Optional byte (`AsdlOptByte`).
+pub const ASDL_ENC_OPT_BYTE: u8 = 9;
+/// Optional 32-bit signed integer (`AsdlOptInt`).
+pub const ASDL_ENC_OPT_INT: u8 = 10;
+/// Optional 64-bit signed integer (`AsdlOptLong`).
+pub const ASDL_ENC_OPT_LONG: u8 = 11;
+/// Optional simple-sum discriminant (`ASDL_NONE_U8` for `None`).
+pub const ASDL_ENC_OPT_SIMPLE_SUM: u8 = 12;
+/// Optional UTF-8 slice (`AsdlOptStr`).
+pub const ASDL_ENC_OPT_STR: u8 = 13;
+/// Nullable pointer to a child node (`const uint8_t *`).
+pub const ASDL_ENC_OPT_NODE: u8 = 14;
+/// Inline-or-spilled `ArenaList` sequence.
+pub const ASDL_ENC_SEQ: u8 = 15;
+
+/// Classification of a type entry in `AsdlSchema::types` (`ASDL_TYPE_KIND_*`).
+pub type AsdlTypeKind = u8;
+
+/// Builtin scalar or string type.
+pub const ASDL_TYPE_KIND_BUILTIN: u8 = 0;
+/// Field-less sum type encoded as a `uint8_t` discriminant.
+pub const ASDL_TYPE_KIND_SIMPLE_SUM: u8 = 1;
+/// Product struct type.
+pub const ASDL_TYPE_KIND_PRODUCT: u8 = 2;
+/// Tagged union sum type.
+pub const ASDL_TYPE_KIND_SUM: u8 = 3;
 
 /// Descriptor for one field of a product or compound sum constructor.
 #[repr(C)]
@@ -446,29 +442,27 @@ pub struct AsdlSimpleSumValue {
     pub value: u8,
 }
 
-/// Discriminant for an introspected `AsdlValue`.
-#[repr(u8)]
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum AsdlValueKind {
-    /// Absent optional value.
-    None = 0,
-    /// Boolean value in `data.bool_val`.
-    Bool = 1,
-    /// Unsigned byte value in `data.byte_val`.
-    Byte = 2,
-    /// 32-bit signed integer in `data.int_val`.
-    Int = 3,
-    /// 64-bit signed integer in `data.long_val`.
-    Long = 4,
-    /// Borrowed UTF-8 string slice in `data.str_val`.
-    Str = 5,
-    /// Simple-sum value in `data.simple_sum`.
-    SimpleSum = 6,
-    /// Child AST node cursor in `data.node`.
-    Node = 7,
-    /// Lazy sequence view in `data.seq`.
-    Seq = 8,
-}
+/// Discriminant for an introspected `AsdlValue` (`ASDL_VALUE_KIND_*`).
+pub type AsdlValueKind = u8;
+
+/// Absent optional value.
+pub const ASDL_VALUE_KIND_NONE: u8 = 0;
+/// Boolean value in `data.bool_val`.
+pub const ASDL_VALUE_KIND_BOOL: u8 = 1;
+/// Unsigned byte value in `data.byte_val`.
+pub const ASDL_VALUE_KIND_BYTE: u8 = 2;
+/// 32-bit signed integer in `data.int_val`.
+pub const ASDL_VALUE_KIND_INT: u8 = 3;
+/// 64-bit signed integer in `data.long_val`.
+pub const ASDL_VALUE_KIND_LONG: u8 = 4;
+/// Borrowed UTF-8 string slice in `data.str_val`.
+pub const ASDL_VALUE_KIND_STR: u8 = 5;
+/// Simple-sum value in `data.simple_sum`.
+pub const ASDL_VALUE_KIND_SIMPLE_SUM: u8 = 6;
+/// Child AST node cursor in `data.node`.
+pub const ASDL_VALUE_KIND_NODE: u8 = 7;
+/// Lazy sequence view in `data.seq`.
+pub const ASDL_VALUE_KIND_SEQ: u8 = 8;
 
 /// Payload union carried by `AsdlValue`.
 #[repr(C)]
@@ -564,29 +558,32 @@ const _: () = {
 
     assert!(size_of::<AsdlEnc>() == size_of::<FlatEnc>());
     assert!(align_of::<AsdlEnc>() == align_of::<FlatEnc>());
-    assert!(AsdlEnc::Bool as u8 == FlatEnc::Bool as u8);
-    assert!(AsdlEnc::Byte as u8 == FlatEnc::Byte as u8);
-    assert!(AsdlEnc::Int as u8 == FlatEnc::Int as u8);
-    assert!(AsdlEnc::Long as u8 == FlatEnc::Long as u8);
-    assert!(AsdlEnc::SimpleSum as u8 == FlatEnc::SimpleSum as u8);
-    assert!(AsdlEnc::Str as u8 == FlatEnc::Str as u8);
-    assert!(AsdlEnc::Node as u8 == FlatEnc::Node as u8);
-    assert!(AsdlEnc::InlineNode as u8 == FlatEnc::InlineNode as u8);
-    assert!(AsdlEnc::OptBool as u8 == FlatEnc::OptBool as u8);
-    assert!(AsdlEnc::OptByte as u8 == FlatEnc::OptByte as u8);
-    assert!(AsdlEnc::OptInt as u8 == FlatEnc::OptInt as u8);
-    assert!(AsdlEnc::OptLong as u8 == FlatEnc::OptLong as u8);
-    assert!(AsdlEnc::OptSimpleSum as u8 == FlatEnc::OptSimpleSum as u8);
-    assert!(AsdlEnc::OptStr as u8 == FlatEnc::OptStr as u8);
-    assert!(AsdlEnc::OptNode as u8 == FlatEnc::OptNode as u8);
-    assert!(AsdlEnc::Seq as u8 == FlatEnc::Seq as u8);
+    assert!(ASDL_ENC_BOOL == FlatEnc::Bool as u8);
+    assert!(ASDL_ENC_BYTE == FlatEnc::Byte as u8);
+    assert!(ASDL_ENC_INT == FlatEnc::Int as u8);
+    assert!(ASDL_ENC_LONG == FlatEnc::Long as u8);
+    assert!(ASDL_ENC_SIMPLE_SUM == FlatEnc::SimpleSum as u8);
+    assert!(ASDL_ENC_STR == FlatEnc::Str as u8);
+    assert!(ASDL_ENC_NODE == FlatEnc::Node as u8);
+    assert!(ASDL_ENC_INLINE_NODE == FlatEnc::InlineNode as u8);
+    assert!(ASDL_ENC_OPT_BOOL == FlatEnc::OptBool as u8);
+    assert!(ASDL_ENC_OPT_BYTE == FlatEnc::OptByte as u8);
+    assert!(ASDL_ENC_OPT_INT == FlatEnc::OptInt as u8);
+    assert!(ASDL_ENC_OPT_LONG == FlatEnc::OptLong as u8);
+    assert!(ASDL_ENC_OPT_SIMPLE_SUM == FlatEnc::OptSimpleSum as u8);
+    assert!(ASDL_ENC_OPT_STR == FlatEnc::OptStr as u8);
+    assert!(ASDL_ENC_OPT_NODE == FlatEnc::OptNode as u8);
+    assert!(ASDL_ENC_SEQ == FlatEnc::Seq as u8);
 
     assert!(size_of::<AsdlTypeKind>() == size_of::<FlatTypeKind>());
     assert!(align_of::<AsdlTypeKind>() == align_of::<FlatTypeKind>());
-    assert!(AsdlTypeKind::Builtin as u8 == FlatTypeKind::Builtin as u8);
-    assert!(AsdlTypeKind::SimpleSum as u8 == FlatTypeKind::SimpleSum as u8);
-    assert!(AsdlTypeKind::Product as u8 == FlatTypeKind::Product as u8);
-    assert!(AsdlTypeKind::Sum as u8 == FlatTypeKind::Sum as u8);
+    assert!(ASDL_TYPE_KIND_BUILTIN == FlatTypeKind::Builtin as u8);
+    assert!(ASDL_TYPE_KIND_SIMPLE_SUM == FlatTypeKind::SimpleSum as u8);
+    assert!(ASDL_TYPE_KIND_PRODUCT == FlatTypeKind::Product as u8);
+    assert!(ASDL_TYPE_KIND_SUM == FlatTypeKind::Sum as u8);
+
+    assert!(size_of::<AsdlValueKind>() == 1);
+    assert!(align_of::<AsdlValueKind>() == 1);
 
     assert!(size_of::<AsdlFieldInfo>() == 10);
     assert!(align_of::<AsdlFieldInfo>() == 2);
@@ -643,7 +640,7 @@ const _: () = {
     assert!(offset_of!(AsdlSchema, fields) == offset_of!(FlatSchema, fields));
 
     assert!(size_of::<AsdlLocation>() == 16);
-    assert!(align_of::<AsdlLocation>() == 8);
+    assert!(align_of::<AsdlLocation>() == align_of::<AsdlOptLong>());
     assert!(size_of::<AsdlLocation>() == size_of::<crate::AsdlLocation>());
     assert!(align_of::<AsdlLocation>() == align_of::<crate::AsdlLocation>());
     assert!(offset_of!(AsdlLocation, lineno) == offset_of!(crate::AsdlLocation, lineno));
@@ -651,7 +648,7 @@ const _: () = {
     assert!(offset_of!(AsdlLocation, index) == offset_of!(crate::AsdlLocation, index));
 
     assert!(size_of::<AsdlSpan>() == 32);
-    assert!(align_of::<AsdlSpan>() == 8);
+    assert!(align_of::<AsdlSpan>() == align_of::<AsdlOptLong>());
     assert!(size_of::<AsdlSpan>() == size_of::<crate::AsdlSpan>());
     assert!(align_of::<AsdlSpan>() == align_of::<crate::AsdlSpan>());
     assert!(offset_of!(AsdlSpan, start) == offset_of!(crate::AsdlSpan, start));

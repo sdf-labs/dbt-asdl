@@ -74,6 +74,10 @@ fn header_declares_core_types_and_inline_helpers() {
         "ASDL_STATUS_OK",
         "ASDL_STATUS_ALLOC_LIMIT",
         "ASDL_SEVERITY_ERROR",
+        "ASDL_ENC_BOOL",
+        "ASDL_ENC_SEQ",
+        "ASDL_TYPE_KIND_PRODUCT",
+        "ASDL_VALUE_KIND_NODE",
         "AsdlSchema",
         "AsdlTree",
         "AsdlDialect",
@@ -102,7 +106,15 @@ fn header_declares_core_types_and_inline_helpers() {
         "asdl_node_field_at(",
         "asdl_node_field_by_name(",
         "asdl_seq_get(",
+        "asdl_port_node(",
+        "asdl_opt_port_node(",
     ] {
         assert!(header.contains(symbol), "asdl.h does not contain `{symbol}`");
     }
+    assert!(
+        !header
+            .lines()
+            .any(|line| line.trim_start().starts_with("#if ")),
+        "asdl.h must not contain `#if ` directives so CFFI preprocessors can parse it"
+    );
 }
