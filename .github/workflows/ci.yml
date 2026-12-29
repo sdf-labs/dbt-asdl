@@ -84,3 +84,42 @@ jobs:
 
       - name: cargo test (runtime only)
         run: cargo test -p dbt-asdl --no-default-features --features runtime
+
+  wasm:
+    name: cargo test (wasm32-wasip1, runtime)
+    runs-on: ubuntu-latest
+    env:
+      CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Install stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip1, wasm32-unknown-unknown
+          components: clippy
+
+      - name: Install wasmtime
+        uses: bytecodealliance/actions/wasmtime/setup@v1
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: cargo clippy (wasm32-wasip1)
+        run: cargo clippy -p dbt-asdl --no-default-features --features runtime --target wasm32-wasip1 --all-targets -- -D warnings
+
+      - name: cargo check (wasm32-unknown-unknown)
+        run: cargo check -p dbt-asdl --no-default-features --features runtime --target wasm32-unknown-unknown
+
+      - name: cargo check rejects loader (wasm32-wasip1)
+        run: |
+          log="$RUNNER_TEMP/loader.log"
+          if cargo check -p dbt-asdl --no-default-features --features loader --target wasm32-wasip1 2> "$log"; then
+            echo "::error::the loader feature compiled for wasm32-wasip1"
+            exit 1
+          fi
+          grep -F 'the `loader` feature needs dynamic libraries' "$log"
+
+      - name: cargo test (wasm32-wasip1)
+        run: cargo test -p dbt-asdl --no-default-features --features runtime --target wasm32-wasip1

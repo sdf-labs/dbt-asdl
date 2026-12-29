@@ -3611,6 +3611,10 @@ fn alloc_arena_diagnostics(
 /// [`PARSE_COPY_INPUT`] is set, enforces `max_arena_bytes` on the arena, invokes
 /// `parse` inside `catch_unwind`, and always returns a non-null [`FlatTree`] session envelope.
 ///
+/// If the target uses `panic = "abort"` (for example, `wasm32` targets), `catch_unwind` cannot
+/// catch a panic. On these targets, a panic in `parse` or an arena allocation over
+/// `max_arena_bytes` aborts the program.
+///
 /// # Safety
 /// If `src_len > 0`, `src` must point to `src_len` readable bytes. Unless `options` sets
 /// [`PARSE_COPY_INPUT`], `src` must remain valid until `release` is called on the returned
@@ -3951,7 +3955,7 @@ fn push_int(v: i64, out: &mut String) {
 }
 
 /// Host-side dynamic loader for dialect shared libraries.
-#[cfg(feature = "loader")]
+#[cfg(all(feature = "loader", any(unix, windows)))]
 pub mod loader {
     use std::path::Path;
 
@@ -4296,7 +4300,7 @@ pub mod loader {
     }
 }
 
-#[cfg(feature = "loader")]
+#[cfg(all(feature = "loader", any(unix, windows)))]
 pub use loader::{Dialect, DialectBundle, LoadError};
 #[cfg(test)]
 mod tests {
@@ -5431,11 +5435,50 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(panic = "unwind"), ignore = "needs panic=unwind")]
+    fn parse_entry_catches_panic_and_alloc_limit() {
+        fn test_parse<'a>(arena: &'a Arena, sql: &'a str) -> Result<&'a TestRoot<'a>, String> {
+            if sql == "panic" {
+                panic!("deliberate");
+            }
+            let _ = arena.alloc_slice_copy(&[1_u8; 4096]);
+            Ok(build_test_root(arena, sql))
+        }
+
+        let panic_src = b"panic";
+        let panic_raw = unsafe {
+            parse_entry(test_parse, panic_src.as_ptr(), panic_src.len(), std::ptr::null())
+        };
+        let panic_tree = unsafe { Tree::from_raw(panic_raw) }.unwrap();
+        assert_eq!(panic_tree.status(), ParseStatus::Panic);
+        assert_eq!(panic_tree.raw_status(), STATUS_PANIC);
+        assert!(!panic_tree.has_root());
+        assert_eq!(panic_tree.diagnostics().get(0).unwrap().message(), "panic in parse");
+
+        let limit_opts = ParseOptions::new().with_max_arena_bytes(256);
+        let big_src = b"big";
+        let limit_raw =
+            unsafe { parse_entry(test_parse, big_src.as_ptr(), big_src.len(), &limit_opts) };
+        let limit_tree = unsafe { Tree::from_raw(limit_raw) }.unwrap();
+        assert_eq!(limit_tree.status(), ParseStatus::AllocLimit);
+        assert_eq!(limit_tree.raw_status(), STATUS_ALLOC_LIMIT);
+        assert!(!limit_tree.has_root());
+        assert_eq!(limit_tree.diagnostics().len(), 1);
+        assert!(
+            limit_tree
+                .diagnostics()
+                .get(0)
+                .unwrap()
+                .message()
+                .contains("allocation limit")
+        );
+    }
+
+    #[test]
     fn parse_entry_options_diagnostics_alloc_limit_and_bundle() {
         fn test_parse<'a>(arena: &'a Arena, sql: &'a str) -> Result<&'a TestRoot<'a>, String> {
             match sql {
                 "err" => Err("bad sql".to_string()),
-                "panic" => panic!("deliberate"),
                 "big" => {
                     let _ = arena.alloc_slice_copy(&[1_u8; 4096]);
                     Ok(build_test_root(arena, sql))
@@ -5525,34 +5568,6 @@ mod tests {
         assert!(utf8_diag.message().contains("not UTF-8"));
         assert_eq!(utf8_diag.span().start.index.get(), Some(2));
 
-        let panic_src = b"panic";
-        let panic_raw = unsafe {
-            parse_entry(test_parse, panic_src.as_ptr(), panic_src.len(), std::ptr::null())
-        };
-        let panic_tree = unsafe { Tree::from_raw(panic_raw) }.unwrap();
-        assert_eq!(panic_tree.status(), ParseStatus::Panic);
-        assert_eq!(panic_tree.raw_status(), STATUS_PANIC);
-        assert!(!panic_tree.has_root());
-        assert_eq!(panic_tree.diagnostics().get(0).unwrap().message(), "panic in parse");
-
-        let limit_opts = ParseOptions::new().with_max_arena_bytes(256);
-        let big_src = b"big";
-        let limit_raw =
-            unsafe { parse_entry(test_parse, big_src.as_ptr(), big_src.len(), &limit_opts) };
-        let limit_tree = unsafe { Tree::from_raw(limit_raw) }.unwrap();
-        assert_eq!(limit_tree.status(), ParseStatus::AllocLimit);
-        assert_eq!(limit_tree.raw_status(), STATUS_ALLOC_LIMIT);
-        assert!(!limit_tree.has_root());
-        assert_eq!(limit_tree.diagnostics().len(), 1);
-        assert!(
-            limit_tree
-                .diagnostics()
-                .get(0)
-                .unwrap()
-                .message()
-                .contains("allocation limit")
-        );
-
         let copy_tree: Tree<'static> = {
             let local_sql = String::from("SELECT copied");
             let local_start = local_sql.as_ptr() as usize;
@@ -5621,7 +5636,7 @@ mod tests {
             .collect();
         assert_eq!(msgs, ["first error", "second error"]);
 
-        #[cfg(feature = "loader")]
+        #[cfg(all(feature = "loader", any(unix, windows)))]
         {
             static SCHEMA: FlatSchema = FlatSchema {
                 runtime_abi_version: TEST_SCHEMA.runtime_abi_version,

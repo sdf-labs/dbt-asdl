@@ -28,6 +28,8 @@ The flat C++ backend (`dbt_asdl::codegen::cpp::generate_flat`) writes one C++17 
 - `loader`: host-side `cdylib` dialect loader (`Dialect`, `DialectBundle`, `LoadError`). Enables `runtime`.
 - `codegen`: ASDL parser (`schema`), Rust/C/C++ code generators (`codegen`), and the `dbt-asdl` CLI (`minijinja` and `serde`).
 
+The `runtime` feature supports `wasm32` targets, for example `wasm32-wasip1` and `wasm32-unknown-unknown`. These targets use `panic = "abort"`. As a result, a parser panic or an arena allocation over `max_arena_bytes` aborts the program. `ParseStatus::Panic` and `ParseStatus::AllocLimit` do not occur on these targets. The `loader` feature needs dynamic libraries and supports only unix and windows targets. On other targets, for example `wasm32`, `loader` stops the build with a `compile_error!`.
+
 ## Rust Build (`build.rs`)
 
 1. Add `dbt-asdl` to `[dependencies]` and `[build-dependencies]` in `Cargo.toml`:
@@ -460,6 +462,16 @@ cmake -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 ```
 
 `tests/.clangd` holds fallback flags for the case where the database is absent.
+
+To run the `runtime` tests on `wasm32-wasip1`, install [`wasmtime`](https://wasmtime.dev) and the target. Then run the tests with `wasmtime` as the runner:
+
+```sh
+rustup target add wasm32-wasip1
+CARGO_TARGET_WASM32_WASIP1_RUNNER=wasmtime \
+  cargo test -p dbt-asdl --no-default-features --features runtime --target wasm32-wasip1
+```
+
+Tests that need `panic = "unwind"` show as ignored on this target.
 
 ## License
 
