@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.1](https://github.com/sdf-labs/dbt-asdl/compare/v3.0.0...v3.0.1) - 2026-12-29
+
+### Other
+
+- show panic messages from wasm32-wasip1 tests ([#50](https://github.com/sdf-labs/dbt-asdl/pull/50))
+- bump README dependency snippets to 3.0 ([#48](https://github.com/sdf-labs/dbt-asdl/pull/48))
+
 ## [3.0.0](https://github.com/sdf-labs/dbt-asdl/compare/v2.1.2...v3.0.0) - 2026-12-29
 
 ### Added
