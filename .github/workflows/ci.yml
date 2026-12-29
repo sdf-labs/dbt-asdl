@@ -121,5 +121,9 @@ jobs:
           fi
           grep -F 'the `loader` feature needs dynamic libraries' "$log"
 
+      # With panic=abort, a failed test stops the binary before libtest shows captured output.
       - name: cargo test (wasm32-wasip1)
-        run: cargo test -p dbt-asdl --no-default-features --features runtime --target wasm32-wasip1
+        run: cargo test -p dbt-asdl --no-default-features --features runtime --target wasm32-wasip1 --all-targets -- --no-capture
+
+      - name: cargo test (wasm32-wasip1, doc)
+        run: cargo test -p dbt-asdl --no-default-features --features runtime --target wasm32-wasip1 --doc
