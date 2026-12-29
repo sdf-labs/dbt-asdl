@@ -421,14 +421,14 @@ int32_t cpp_inspect_mini_sql_tree(
 
     std::string schema_err;
     if (!validate_schema(*tree.raw()->schema, ABI_VERSION, &schema_err) ||
-        tree.schema_hash() != SCHEMA_HASH) {
+        tree.schema_hash() != SCHEMA_HASH || tree.module_name() != "MiniSql" ||
+        tree.status() != STATUS_OK || !tree.is_ok() || !tree.diagnostics().empty()) {
         return 2;
     }
 
     out->runtime_abi_version = tree.runtime_abi_version();
     out->abi_version = tree.abi_version();
     out->schema_hash = tree.schema_hash();
-
     const File* fast_file = as_file(tree);
     if (fast_file == nullptr || as_expr(tree) != nullptr) {
         return 3;
@@ -835,11 +835,16 @@ int32_t cpp_test_abi_and_primitives() {
     err_session_tree.release = [](FlatTree*) {};
     auto err_view = TreeView::from_raw(&err_session_tree, &err);
     if (!err_view || err_view->is_ok() || err_view->has_root() ||
-        err_view->try_root().has_value() || !err_view->to_sexpr().empty()) {
+        err_view->try_root().has_value() || !err_view->to_sexpr().empty() ||
+        err_view->diagnostics().size() != 1 || err_view->diagnostics().empty() ||
+        err_view->diagnostics()[0].severity != SEVERITY_ERROR ||
+        err_view->diagnostics()[0].code != 9 ||
+        as_view(err_view->diagnostics()[0].message) != "err") {
         return 23;
     }
     auto err_owned = Tree::from_raw(&err_session_tree, &err);
-    if (!err_owned || err_owned->status() != STATUS_ERROR || err_owned->has_root()) {
+    if (!err_owned || err_owned->status() != STATUS_ERROR || err_owned->has_root() ||
+        err_owned->diagnostics().len() != 1) {
         return 24;
     }
 
@@ -871,7 +876,7 @@ int32_t cpp_test_abi_and_primitives() {
         return 20;
     }
 
-    const uint8_t type_name[] = "p";
+    const char type_name[] = "p";
     FlatTypeInfo zero_size_prod{};
     zero_size_prod.name = FlatName{0, 1};
     zero_size_prod.kind = static_cast<uint8_t>(FlatTypeKind::Product);
@@ -1017,6 +1022,179 @@ int32_t cpp_test_schema_drift_guards(const FlatTree* exact_raw) {
     DataTypeView direct_dt_view(wrong_to0);
     if (direct_dt_view.tag().has_value() || direct_dt_view.as_int() != nullptr) {
         return 11;
+    }
+
+    return 0;
+}
+
+int32_t cpp_test_bundle_diagnostics_and_parse_modes(const FlatDialectBundle* bundle) {
+    if (bundle == nullptr || bundle_lookup(bundle, "no_such_dialect") != nullptr) {
+        return 1;
+    }
+    const FlatDialect* dialect = bundle_lookup(bundle, "mini_inproc");
+    if (dialect == nullptr || dialect->schema == nullptr || dialect->parse == nullptr) {
+        return 2;
+    }
+    if (as_view(dialect->name) != "mini_inproc" || as_view(dialect->dialect_version) != "3.0.0" ||
+        bundle_lookup(bundle, "mini_alias") == nullptr) {
+        return 3;
+    }
+    std::string schema_err;
+    if (!validate_schema(*dialect->schema, dialect->schema->abi_version, &schema_err)) {
+        return 4;
+    }
+
+    {
+        const char sql[] = "db SELECT 1";
+        auto tree_opt = Tree::from_raw(dialect->parse(sql, sizeof(sql) - 1, nullptr));
+        if (!tree_opt || tree_opt->status() != STATUS_OK || !tree_opt->is_ok() ||
+            !tree_opt->has_root() || tree_opt->has_copied_input() ||
+            !tree_opt->diagnostics().empty() || tree_opt->module_name() != "MiniSql") {
+            return 10;
+        }
+        Node root = tree_opt->root();
+        Node cast0 = *root.field("exprs")->as_seq()->get(0)->as_node();
+        FieldSlice cast_fields = cast0.fields();
+        bool saw_attr = false;
+        for (const FlatFieldInfo& f : cast_fields) {
+            if (asdl_field_is_attr(&f) && tree_opt->resolve_name(f.name) == "span") {
+                saw_attr = true;
+            }
+        }
+        if (!saw_attr) {
+            return 11;
+        }
+        auto wt_ty = tree_opt->type_by_name("when_then");
+        auto expr_ty = tree_opt->type_by_name("expr");
+        if (!wt_ty || !expr_ty || !asdl_type_is_stable(&dialect->schema->types[*wt_ty]) ||
+            asdl_type_is_stable(&dialect->schema->types[*expr_ty])) {
+            return 12;
+        }
+    }
+
+    {
+        char mutable_sql[] = "catalog SELECT 1";
+        AsdlParseOptions opts{PARSE_COPY_INPUT, 0, 0};
+        auto tree_opt = Tree::from_raw(dialect->parse(mutable_sql, sizeof(mutable_sql) - 1, &opts));
+        std::memset(mutable_sql, 'X', sizeof(mutable_sql) - 1);
+        if (!tree_opt || !tree_opt->is_ok() || !tree_opt->has_copied_input() ||
+            !tree_opt->has_root()) {
+            return 20;
+        }
+        const File* file = as_file(*tree_opt);
+        if (file == nullptr) {
+            return 21;
+        }
+        const expr::Identifier* ident = file->exprs[0]->as_cast()->e->as_case()->operand->as_identifier();
+        if (ident == nullptr || ident->parts.len() < 1 || ident->parts[0] != "catalog") {
+            return 22;
+        }
+    }
+
+    {
+        const char sql[] = "big";
+        AsdlParseOptions opts{0, 0, 64};
+        auto tree_opt = Tree::from_raw(dialect->parse(sql, sizeof(sql) - 1, &opts));
+        if (!tree_opt || tree_opt->status() != STATUS_ALLOC_LIMIT || tree_opt->is_ok() ||
+            tree_opt->has_root() || tree_opt->try_root().has_value() ||
+            tree_opt->diagnostics().size() != 1 ||
+            tree_opt->diagnostics()[0].severity != SEVERITY_ERROR ||
+            as_view(tree_opt->diagnostics()[0].message).empty()) {
+            return 30;
+        }
+    }
+
+    {
+        const char sql[] = "warn";
+        auto tree_opt = Tree::from_raw(dialect->parse(sql, sizeof(sql) - 1, nullptr));
+        if (!tree_opt || tree_opt->status() != STATUS_OK || !tree_opt->is_ok() ||
+            !tree_opt->has_root() || tree_opt->diagnostics().size() != 2) {
+            return 40;
+        }
+        size_t iter_count = 0;
+        for (const AsdlDiagnostic& d : tree_opt->diagnostics()) {
+            (void)d;
+            ++iter_count;
+        }
+        if (iter_count != 2) {
+            return 41;
+        }
+        const AsdlDiagnostic& d0 = tree_opt->diagnostics()[0];
+        if (d0.severity != SEVERITY_WARNING || d0.code != 1001 ||
+            as_view(d0.message) != "deprecated cast syntax" ||
+            OptInt::from_c(d0.span.start.lineno).get() != 1 ||
+            OptInt::from_c(d0.span.start.col_offset).get() != 0 ||
+            OptLong::from_c(d0.span.end.index).get() != 4) {
+            return 42;
+        }
+        const AsdlDiagnostic& d1 = tree_opt->diagnostics()[1];
+        if (d1.severity != SEVERITY_NOTE ||
+            as_view(d1.message) != "prefer explicit type width" ||
+            !OptInt::from_c(d1.span.start.lineno).is_none() ||
+            !OptLong::from_c(d1.span.start.index).is_none()) {
+            return 43;
+        }
+    }
+
+    {
+        const char sql[] = "partial";
+        auto tree_opt = Tree::from_raw(dialect->parse(sql, sizeof(sql) - 1, nullptr));
+        if (!tree_opt || tree_opt->status() != STATUS_ERROR || tree_opt->is_ok() ||
+            !tree_opt->has_root() || !tree_opt->try_root().has_value() ||
+            tree_opt->diagnostics().size() != 1 ||
+            tree_opt->diagnostics()[0].severity != SEVERITY_ERROR ||
+            tree_opt->diagnostics()[0].code != 2001) {
+            return 50;
+        }
+    }
+
+    {
+        const char sql[] = "multi_err";
+        auto tree_opt = Tree::from_raw(dialect->parse(sql, sizeof(sql) - 1, nullptr));
+        if (!tree_opt || tree_opt->status() != STATUS_ERROR || tree_opt->has_root() ||
+            tree_opt->try_root().has_value() || tree_opt->diagnostics().size() != 2 ||
+            tree_opt->diagnostics()[0].code != 3001 ||
+            as_view(tree_opt->diagnostics()[0].message) != "unexpected token" ||
+            tree_opt->diagnostics()[1].code != 3002 ||
+            as_view(tree_opt->diagnostics()[1].message) != "unterminated expression") {
+            return 60;
+        }
+    }
+
+    {
+        const unsigned char bad_utf8[2] = {0xFFu, 0xFEu};
+        auto tree_opt = Tree::from_raw(
+            dialect->parse(reinterpret_cast<const char*>(bad_utf8), sizeof(bad_utf8), nullptr)
+        );
+        if (!tree_opt || tree_opt->status() != STATUS_INVALID_UTF8 || tree_opt->has_root() ||
+            tree_opt->diagnostics().size() != 1) {
+            return 70;
+        }
+    }
+
+    {
+        const char sql[] = "db SELECT 1";
+        AsdlParseOptions bad_flags{0x80u, 0, 0};
+        auto tree_opt = Tree::from_raw(dialect->parse(sql, sizeof(sql) - 1, &bad_flags));
+        if (!tree_opt || tree_opt->status() != STATUS_INVALID_INPUT || tree_opt->has_root() ||
+            tree_opt->diagnostics().size() != 1) {
+            return 80;
+        }
+        AsdlParseOptions bad_reserved{0, 1, 0};
+        auto tree_opt2 = Tree::from_raw(dialect->parse(sql, sizeof(sql) - 1, &bad_reserved));
+        if (!tree_opt2 || tree_opt2->status() != STATUS_INVALID_INPUT || tree_opt2->has_root() ||
+            tree_opt2->diagnostics().size() != 1) {
+            return 81;
+        }
+    }
+
+    {
+        const char sql[] = "panic";
+        auto tree_opt = Tree::from_raw(dialect->parse(sql, sizeof(sql) - 1, nullptr));
+        if (!tree_opt || tree_opt->status() != STATUS_PANIC || tree_opt->has_root() ||
+            tree_opt->diagnostics().size() != 1) {
+            return 90;
+        }
     }
 
     return 0;

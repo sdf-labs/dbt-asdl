@@ -38,12 +38,19 @@ fn main() {
     dbt_asdl::codegen::cpp::generate_flat(&asdl_path, include_dir.join("gen_flat.hpp"))
         .expect("failed to generate flat C++ AST from mini_sql.asdl");
 
-    cc::Build::new()
+    let mut cpp_build = cc::Build::new();
+    cpp_build
         .cpp(true)
         .std("c++17")
+        .warnings(true)
+        .extra_warnings(true)
+        .warnings_into_errors(true)
         .include(&include_dir)
-        .file(&cpp_path)
-        .compile("flat_cpp_shim");
+        .file(&cpp_path);
+    if !cpp_build.get_compiler().is_like_msvc() {
+        cpp_build.flag("-Wpedantic");
+    }
+    cpp_build.compile("flat_cpp_shim");
 
     let c_path = tests_dir.join("flat_c.c");
     println!("cargo:rerun-if-changed={}", c_path.display());

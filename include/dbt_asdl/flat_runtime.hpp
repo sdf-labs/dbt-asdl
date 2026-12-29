@@ -1,13 +1,13 @@
 #ifndef DBT_ASDL_FLAT_RUNTIME_HPP
 #define DBT_ASDL_FLAT_RUNTIME_HPP
 
+#include <dbt_asdl/asdl.h>
+
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
-#include <cstring>
 #include <iterator>
-#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -17,37 +17,50 @@
 
 namespace dbt_asdl {
 
-inline constexpr uint32_t RUNTIME_ABI_VERSION = 3;
+inline constexpr uint32_t RUNTIME_ABI_VERSION = ASDL_RUNTIME_ABI_VERSION;
 
-inline constexpr uint16_t NONE_U16 = std::numeric_limits<uint16_t>::max();
-inline constexpr uint8_t NONE_U8 = std::numeric_limits<uint8_t>::max();
-inline constexpr int32_t NONE_I32 = std::numeric_limits<int32_t>::min();
-inline constexpr int64_t NONE_I64 = std::numeric_limits<int64_t>::min();
+inline constexpr uint16_t NONE_U16 = ASDL_NONE_U16;
+inline constexpr uint8_t NONE_U8 = ASDL_NONE_U8;
+inline constexpr int32_t NONE_I32 = ASDL_NONE_I32;
+inline constexpr int64_t NONE_I64 = ASDL_NONE_I64;
 
-inline constexpr uint8_t TYPE_FLAG_STABLE = 0x01;
-inline constexpr uint8_t FIELD_FLAG_ATTR = 0x01;
+inline constexpr uint8_t TYPE_FLAG_STABLE = ASDL_TYPE_FLAG_STABLE;
+inline constexpr uint8_t FIELD_FLAG_ATTR = ASDL_FIELD_FLAG_ATTR;
 
-inline constexpr uint32_t PARSE_COPY_INPUT = 0x01;
-inline constexpr uint16_t TREE_FLAG_COPIED_INPUT = 0x01;
+inline constexpr uint32_t PARSE_COPY_INPUT = ASDL_PARSE_COPY_INPUT;
+inline constexpr uint16_t TREE_FLAG_COPIED_INPUT = ASDL_TREE_FLAG_COPIED_INPUT;
 
-inline constexpr uint32_t STATUS_OK = 0;
-inline constexpr uint32_t STATUS_ERROR = 1;
-inline constexpr uint32_t STATUS_ALLOC_LIMIT = 2;
-inline constexpr uint32_t STATUS_INVALID_UTF8 = 3;
-inline constexpr uint32_t STATUS_INVALID_INPUT = 4;
-inline constexpr uint32_t STATUS_PANIC = 5;
+inline constexpr uint32_t STATUS_OK = ASDL_STATUS_OK;
+inline constexpr uint32_t STATUS_ERROR = ASDL_STATUS_ERROR;
+inline constexpr uint32_t STATUS_ALLOC_LIMIT = ASDL_STATUS_ALLOC_LIMIT;
+inline constexpr uint32_t STATUS_INVALID_UTF8 = ASDL_STATUS_INVALID_UTF8;
+inline constexpr uint32_t STATUS_INVALID_INPUT = ASDL_STATUS_INVALID_INPUT;
+inline constexpr uint32_t STATUS_PANIC = ASDL_STATUS_PANIC;
 
-inline constexpr uint32_t SEVERITY_ERROR = 0;
-inline constexpr uint32_t SEVERITY_WARNING = 1;
-inline constexpr uint32_t SEVERITY_NOTE = 2;
+inline constexpr uint32_t SEVERITY_ERROR = ASDL_SEVERITY_ERROR;
+inline constexpr uint32_t SEVERITY_WARNING = ASDL_SEVERITY_WARNING;
+inline constexpr uint32_t SEVERITY_NOTE = ASDL_SEVERITY_NOTE;
 
 inline constexpr size_t ARENA_LIST_INLINE_CAPACITY = (sizeof(void*) == 4) ? 4 : 3;
+
+constexpr std::string_view as_view(::AsdlStr s) noexcept {
+    return s.len == 0 ? std::string_view() : std::string_view(s.ptr, s.len);
+}
+
+constexpr std::optional<std::string_view> as_view(::AsdlOptStr s) noexcept {
+    if (s.ptr == nullptr) {
+        return std::nullopt;
+    }
+    return s.len == 0 ? std::string_view() : std::string_view(s.ptr, s.len);
+}
 
 struct Str {
     const char* ptr;
     size_t len;
 
     static const Str EMPTY;
+
+    static constexpr Str from_c(::AsdlStr s) noexcept { return Str{s.ptr, s.len}; }
 
     static constexpr Str from_view(std::string_view sv) noexcept {
         return Str{sv.data() != nullptr ? sv.data() : "", sv.size()};
@@ -61,7 +74,10 @@ struct Str {
         return len == 0 ? std::string_view() : std::string_view(ptr, len);
     }
 
+    constexpr ::AsdlStr as_c() const noexcept { return ::AsdlStr{ptr, len}; }
+
     constexpr operator std::string_view() const noexcept { return as_view(); }
+    constexpr operator ::AsdlStr() const noexcept { return as_c(); }
 
     constexpr bool operator==(const Str& other) const noexcept {
         return as_view() == other.as_view();
@@ -91,6 +107,8 @@ struct OptStr {
 
     static const OptStr NONE;
 
+    static constexpr OptStr from_c(::AsdlOptStr s) noexcept { return OptStr{s.ptr, s.len}; }
+
     static constexpr OptStr some(Str s) noexcept { return OptStr{s.ptr, s.len}; }
 
     static constexpr OptStr from_view(std::string_view sv) noexcept {
@@ -118,6 +136,9 @@ struct OptStr {
         return len == 0 ? std::string_view() : std::string_view(ptr, len);
     }
 
+    constexpr ::AsdlOptStr as_c() const noexcept { return ::AsdlOptStr{ptr, len}; }
+    constexpr operator ::AsdlOptStr() const noexcept { return as_c(); }
+
     constexpr bool operator==(const OptStr& other) const noexcept {
         return as_view() == other.as_view();
     }
@@ -130,6 +151,8 @@ struct OptBool {
     uint8_t value;
 
     static const OptBool NONE;
+
+    static constexpr OptBool from_c(::AsdlOptBool v) noexcept { return OptBool{v.value}; }
 
     static constexpr OptBool some(bool v) noexcept {
         return OptBool{static_cast<uint8_t>(v ? 1 : 0)};
@@ -149,6 +172,9 @@ struct OptBool {
         return value != 0;
     }
 
+    constexpr ::AsdlOptBool as_c() const noexcept { return ::AsdlOptBool{value}; }
+    constexpr operator ::AsdlOptBool() const noexcept { return as_c(); }
+
     constexpr bool operator==(const OptBool& other) const noexcept { return get() == other.get(); }
     constexpr bool operator!=(const OptBool& other) const noexcept { return get() != other.get(); }
 };
@@ -160,6 +186,10 @@ struct OptByte {
     uint8_t value;
 
     static const OptByte NONE;
+
+    static constexpr OptByte from_c(::AsdlOptByte v) noexcept {
+        return OptByte{v.is_some, v.value};
+    }
 
     static constexpr OptByte some(uint8_t v) noexcept { return OptByte{1, v}; }
 
@@ -177,6 +207,9 @@ struct OptByte {
         return value;
     }
 
+    constexpr ::AsdlOptByte as_c() const noexcept { return ::AsdlOptByte{is_some_flag, value}; }
+    constexpr operator ::AsdlOptByte() const noexcept { return as_c(); }
+
     constexpr bool operator==(const OptByte& other) const noexcept { return get() == other.get(); }
     constexpr bool operator!=(const OptByte& other) const noexcept { return get() != other.get(); }
 };
@@ -187,6 +220,8 @@ struct OptInt {
     int32_t value;
 
     static const OptInt NONE;
+
+    static constexpr OptInt from_c(::AsdlOptInt v) noexcept { return OptInt{v.value}; }
 
     static constexpr OptInt some(int32_t v) noexcept {
         assert(v != NONE_I32 && "value collides with NONE sentinel");
@@ -207,6 +242,9 @@ struct OptInt {
         return value;
     }
 
+    constexpr ::AsdlOptInt as_c() const noexcept { return ::AsdlOptInt{value}; }
+    constexpr operator ::AsdlOptInt() const noexcept { return as_c(); }
+
     constexpr bool operator==(const OptInt& other) const noexcept { return value == other.value; }
     constexpr bool operator!=(const OptInt& other) const noexcept { return value != other.value; }
 };
@@ -217,6 +255,8 @@ struct OptLong {
     int64_t value;
 
     static const OptLong NONE;
+
+    static constexpr OptLong from_c(::AsdlOptLong v) noexcept { return OptLong{v.value}; }
 
     static constexpr OptLong some(int64_t v) noexcept {
         assert(v != NONE_I64 && "value collides with NONE sentinel");
@@ -236,6 +276,9 @@ struct OptLong {
         }
         return value;
     }
+
+    constexpr ::AsdlOptLong as_c() const noexcept { return ::AsdlOptLong{value}; }
+    constexpr operator ::AsdlOptLong() const noexcept { return as_c(); }
 
     constexpr bool operator==(const OptLong& other) const noexcept { return value == other.value; }
     constexpr bool operator!=(const OptLong& other) const noexcept { return value != other.value; }
@@ -287,12 +330,16 @@ inline constexpr OptEnum<E> OptEnum<E>::NONE{NONE_U8};
 struct PortRef {
     const uint8_t* ptr;
 
+    static constexpr PortRef from_c(::AsdlPortRef p) noexcept { return PortRef{p.ptr}; }
+
     template <typename T>
     static PortRef from_ptr(const T* p) noexcept {
         return PortRef{reinterpret_cast<const uint8_t*>(p)};
     }
 
     constexpr const uint8_t* as_ptr() const noexcept { return ptr; }
+    constexpr ::AsdlPortRef as_c() const noexcept { return ::AsdlPortRef{ptr}; }
+    constexpr operator ::AsdlPortRef() const noexcept { return as_c(); }
 
     constexpr bool operator==(const PortRef& other) const noexcept { return ptr == other.ptr; }
     constexpr bool operator!=(const PortRef& other) const noexcept { return ptr != other.ptr; }
@@ -302,6 +349,8 @@ struct OptPortRef {
     const uint8_t* ptr;
 
     static const OptPortRef NONE;
+
+    static constexpr OptPortRef from_c(::AsdlOptPortRef p) noexcept { return OptPortRef{p.ptr}; }
 
     template <typename T>
     static OptPortRef from_ptr(const T* p) noexcept {
@@ -319,6 +368,8 @@ struct OptPortRef {
     }
 
     constexpr const uint8_t* as_ptr() const noexcept { return ptr; }
+    constexpr ::AsdlOptPortRef as_c() const noexcept { return ::AsdlOptPortRef{ptr}; }
+    constexpr operator ::AsdlOptPortRef() const noexcept { return as_c(); }
 
     constexpr bool operator==(const OptPortRef& other) const noexcept { return ptr == other.ptr; }
     constexpr bool operator!=(const OptPortRef& other) const noexcept { return ptr != other.ptr; }
@@ -363,172 +414,60 @@ private:
     Storage storage_;
 };
 
-struct FlatName {
-    uint16_t off;
-    uint16_t len;
-
-    constexpr bool operator==(const FlatName& other) const noexcept {
-        return off == other.off && len == other.len;
-    }
-    constexpr bool operator!=(const FlatName& other) const noexcept { return !(*this == other); }
-};
+using FlatName = ::AsdlName;
+using FlatFieldInfo = ::AsdlFieldInfo;
+using FlatCtorInfo = ::AsdlCtorInfo;
+using FlatTypeInfo = ::AsdlTypeInfo;
+using FlatSchema = ::AsdlSchema;
+using ::AsdlLocation;
+using ::AsdlSpan;
+using ::AsdlDiagnostic;
+using ::AsdlParseOptions;
+using FlatTree = ::AsdlTree;
+using FlatParseFn = ::AsdlParseFn;
+using FlatDialect = ::AsdlDialect;
+using FlatDialectBundle = ::AsdlDialectBundle;
 
 enum class FlatEnc : uint8_t {
-    Bool = 0,
-    Byte = 1,
-    Int = 2,
-    Long = 3,
-    SimpleSum = 4,
-    Str = 5,
-    Node = 6,
-    InlineNode = 7,
-    OptBool = 8,
-    OptByte = 9,
-    OptInt = 10,
-    OptLong = 11,
-    OptSimpleSum = 12,
-    OptStr = 13,
-    OptNode = 14,
-    Seq = 15,
+    Bool = ASDL_ENC_BOOL,
+    Byte = ASDL_ENC_BYTE,
+    Int = ASDL_ENC_INT,
+    Long = ASDL_ENC_LONG,
+    SimpleSum = ASDL_ENC_SIMPLE_SUM,
+    Str = ASDL_ENC_STR,
+    Node = ASDL_ENC_NODE,
+    InlineNode = ASDL_ENC_INLINE_NODE,
+    OptBool = ASDL_ENC_OPT_BOOL,
+    OptByte = ASDL_ENC_OPT_BYTE,
+    OptInt = ASDL_ENC_OPT_INT,
+    OptLong = ASDL_ENC_OPT_LONG,
+    OptSimpleSum = ASDL_ENC_OPT_SIMPLE_SUM,
+    OptStr = ASDL_ENC_OPT_STR,
+    OptNode = ASDL_ENC_OPT_NODE,
+    Seq = ASDL_ENC_SEQ,
 };
 
 constexpr std::optional<FlatEnc> flat_enc_from_u8(uint8_t v) noexcept {
-    if (v <= static_cast<uint8_t>(FlatEnc::Seq)) {
+    if (v <= ASDL_ENC_SEQ) {
         return static_cast<FlatEnc>(v);
     }
     return std::nullopt;
 }
 
 enum class FlatTypeKind : uint8_t {
-    Builtin = 0,
-    SimpleSum = 1,
-    Product = 2,
-    Sum = 3,
+    Builtin = ASDL_TYPE_KIND_BUILTIN,
+    SimpleSum = ASDL_TYPE_KIND_SIMPLE_SUM,
+    Product = ASDL_TYPE_KIND_PRODUCT,
+    Sum = ASDL_TYPE_KIND_SUM,
 };
 
 constexpr std::optional<FlatTypeKind> flat_type_kind_from_u8(uint8_t v) noexcept {
-    if (v <= static_cast<uint8_t>(FlatTypeKind::Sum)) {
+    if (v <= ASDL_TYPE_KIND_SUM) {
         return static_cast<FlatTypeKind>(v);
     }
     return std::nullopt;
 }
 
-struct FlatFieldInfo {
-    FlatName name;
-    uint16_t offset;
-    uint16_t type_index;
-    uint8_t enc;
-    uint8_t flags;
-
-    constexpr bool is_attr() const noexcept { return (flags & FIELD_FLAG_ATTR) != 0; }
-};
-
-struct FlatCtorInfo {
-    FlatName name;
-    uint16_t tag;
-    uint16_t type_index;
-    uint16_t payload_size;
-    uint16_t field_off;
-    uint16_t field_count;
-};
-
-struct FlatTypeInfo {
-    FlatName name;
-    uint8_t kind;
-    uint8_t enc;
-    uint16_t record_size;
-    uint8_t record_align;
-    uint8_t flags;
-    uint16_t ctor_off;
-    uint16_t ctor_count;
-    uint16_t field_off;
-    uint16_t field_count;
-
-    constexpr bool is_stable() const noexcept { return (flags & TYPE_FLAG_STABLE) != 0; }
-};
-
-struct FlatSchema {
-    uint32_t runtime_abi_version;
-    uint32_t abi_version;
-    uint64_t schema_hash;
-    uint32_t strings_len;
-    uint16_t type_count;
-    uint16_t ctor_count;
-    uint16_t field_count;
-    FlatName module_name;
-    uint16_t flags;
-    const uint8_t* strings;
-    const FlatTypeInfo* types;
-    const FlatCtorInfo* ctors;
-    const FlatFieldInfo* fields;
-
-    std::string_view resolve_name(FlatName name) const noexcept {
-        if (name.len == 0) {
-            return std::string_view();
-        }
-        return std::string_view(reinterpret_cast<const char*>(strings + name.off), name.len);
-    }
-
-    std::string_view module_name_view() const noexcept { return resolve_name(module_name); }
-};
-
-struct AsdlLocation {
-    OptInt lineno;
-    OptInt col_offset;
-    OptLong index;
-};
-
-struct AsdlSpan {
-    AsdlLocation start;
-    AsdlLocation end;
-};
-
-struct AsdlDiagnostic {
-    Str message;
-    AsdlSpan span;
-    uint32_t severity;
-    uint32_t code;
-};
-
-struct AsdlParseOptions {
-    uint32_t flags;
-    uint32_t reserved;
-    size_t max_arena_bytes;
-};
-
-struct FlatTree {
-    uint32_t status;
-    uint16_t root_type;
-    uint16_t flags;
-    const uint8_t* root_ptr;
-    const FlatSchema* schema;
-    const AsdlDiagnostic* diagnostics;
-    size_t diagnostic_count;
-    void (*release)(FlatTree*);
-};
-
-using FlatParseFn = FlatTree* (*)(
-    const uint8_t* src,
-    size_t src_len,
-    const AsdlParseOptions* options
-);
-
-struct FlatDialect {
-    Str name_str;
-    Str dialect_version_str;
-    const FlatSchema* schema;
-    FlatParseFn parse;
-
-    std::string_view name() const noexcept { return name_str.as_view(); }
-
-    std::string_view dialect_version() const noexcept { return dialect_version_str.as_view(); }
-};
-
-struct FlatDialectBundle {
-    uint32_t runtime_abi_version;
-    uint32_t count;
-    const FlatDialect* const* dialects;
-};
 enum class AbiErrorKind : uint8_t {
     RuntimeAbiVersion,
     AbiVersion,
@@ -591,578 +530,54 @@ struct AbiError {
     }
 };
 
-class FieldSlice {
+template <typename T>
+class Slice {
 public:
-    constexpr FieldSlice() noexcept : ptr_(nullptr), len_(0) {}
-    constexpr FieldSlice(const FlatFieldInfo* ptr, size_t len) noexcept : ptr_(ptr), len_(len) {}
+    constexpr Slice() noexcept : ptr_(nullptr), len_(0) {}
+    constexpr Slice(const T* ptr, size_t len) noexcept : ptr_(ptr), len_(len) {}
 
-    constexpr const FlatFieldInfo* data() const noexcept { return ptr_; }
+    constexpr const T* data() const noexcept { return ptr_; }
     constexpr size_t len() const noexcept { return len_; }
     constexpr size_t size() const noexcept { return len_; }
     constexpr bool is_empty() const noexcept { return len_ == 0; }
     constexpr bool empty() const noexcept { return len_ == 0; }
 
-    constexpr const FlatFieldInfo& operator[](size_t i) const noexcept {
+    constexpr const T& operator[](size_t i) const noexcept {
         assert(i < len_);
         return ptr_[i];
     }
 
-    constexpr const FlatFieldInfo* begin() const noexcept { return ptr_; }
-    constexpr const FlatFieldInfo* end() const noexcept { return ptr_ ? ptr_ + len_ : nullptr; }
+    constexpr const T* begin() const noexcept { return ptr_; }
+    constexpr const T* end() const noexcept { return ptr_ ? ptr_ + len_ : nullptr; }
 
 private:
-    const FlatFieldInfo* ptr_;
+    const T* ptr_;
     size_t len_;
 };
 
-namespace detail {
-
-template <typename T>
-inline T read_unaligned(const uint8_t* p) noexcept {
-    static_assert(std::is_trivially_copyable_v<T>);
-    T val;
-    std::memcpy(&val, p, sizeof(T));
-    return val;
-}
-
-constexpr size_t align_up(size_t offset, size_t align) noexcept {
-    assert(align != 0 && (align & (align - 1)) == 0);
-    return (offset + align - 1) & ~(align - 1);
-}
-
-inline bool is_valid_utf8(const uint8_t* bytes, size_t len) noexcept {
-    size_t i = 0;
-    while (i < len) {
-        uint8_t b0 = bytes[i];
-        if (b0 < 0x80) {
-            i += 1;
-        } else if ((b0 >> 5) == 0x6) {
-            if (i + 1 >= len) {
-                return false;
-            }
-            uint8_t b1 = bytes[i + 1];
-            if ((b1 & 0xC0) != 0x80 || (b0 & 0x1E) == 0) {
-                return false;
-            }
-            i += 2;
-        } else if ((b0 >> 4) == 0xE) {
-            if (i + 2 >= len) {
-                return false;
-            }
-            uint8_t b1 = bytes[i + 1];
-            uint8_t b2 = bytes[i + 2];
-            if ((b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80) {
-                return false;
-            }
-            uint32_t cp = ((static_cast<uint32_t>(b0 & 0x0F)) << 12) |
-                          ((static_cast<uint32_t>(b1 & 0x3F)) << 6) |
-                          static_cast<uint32_t>(b2 & 0x3F);
-            if (cp < 0x800 || (cp >= 0xD800 && cp <= 0xDFFF)) {
-                return false;
-            }
-            i += 3;
-        } else if ((b0 >> 3) == 0x1E) {
-            if (i + 3 >= len) {
-                return false;
-            }
-            uint8_t b1 = bytes[i + 1];
-            uint8_t b2 = bytes[i + 2];
-            uint8_t b3 = bytes[i + 3];
-            if ((b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80 || (b3 & 0xC0) != 0x80) {
-                return false;
-            }
-            uint32_t cp = ((static_cast<uint32_t>(b0 & 0x07)) << 18) |
-                          ((static_cast<uint32_t>(b1 & 0x3F)) << 12) |
-                          ((static_cast<uint32_t>(b2 & 0x3F)) << 6) |
-                          static_cast<uint32_t>(b3 & 0x3F);
-            if (cp < 0x10000 || cp > 0x10FFFF) {
-                return false;
-            }
-            i += 4;
-        } else {
-            return false;
-        }
-    }
-    return true;
-}
-
-inline std::optional<std::string_view> validate_name(
-    const uint8_t* strings,
-    uint32_t strings_len,
-    FlatName name,
-    std::string_view what,
-    std::string* err_out
-) {
-    size_t start = name.off;
-    size_t end = start + name.len;
-    if (end > strings_len) {
-        if (err_out) {
-            *err_out = std::string(what) + ": name range " + std::to_string(start) + ".." +
-                       std::to_string(end) + " out of bounds";
-        }
-        return std::nullopt;
-    }
-    if (name.len == 0) {
-        return std::string_view();
-    }
-    if (!is_valid_utf8(strings + start, name.len)) {
-        if (err_out) {
-            *err_out = std::string(what) + ": name is not valid UTF-8";
-        }
-        return std::nullopt;
-    }
-    return std::string_view(reinterpret_cast<const char*>(strings + start), name.len);
-}
-
-inline bool validate_field_range(
-    std::string_view owner,
-    const uint8_t* strings,
-    uint32_t strings_len,
-    const FlatTypeInfo* types,
-    const FlatFieldInfo* fields,
-    uint16_t total_fields,
-    uint16_t field_off,
-    uint16_t field_count,
-    uint16_t type_count,
-    std::optional<uint16_t> owner_size,
-    std::string* err_out
-) {
-    size_t start = field_off;
-    size_t end = start + field_count;
-    if (end > total_fields) {
-        if (err_out) {
-            *err_out = std::string(owner) + ": field range " + std::to_string(start) + ".." +
-                       std::to_string(end) + " out of bounds";
-        }
-        return false;
-    }
-    for (size_t i = start; i < end; ++i) {
-        const FlatFieldInfo& f = fields[i];
-        auto fname = validate_name(strings, strings_len, f.name, owner, err_out);
-        if (!fname) {
-            return false;
-        }
-        auto enc = flat_enc_from_u8(f.enc);
-        if (!enc) {
-            if (err_out) {
-                *err_out = std::string(owner) + "." + std::string(*fname) +
-                           ": unknown encoding " + std::to_string(f.enc);
-            }
-            return false;
-        }
-        if (owner_size.has_value() && f.offset >= *owner_size) {
-            if (err_out) {
-                *err_out = std::string(owner) + "." + std::string(*fname) + ": field offset " +
-                           std::to_string(f.offset) + " exceeds owner size " +
-                           std::to_string(*owner_size);
-            }
-            return false;
-        }
-        if ((f.flags & ~FIELD_FLAG_ATTR) != 0) {
-            if (err_out) {
-                *err_out = std::string(owner) + "." + std::string(*fname) + ": unknown flags " +
-                           std::to_string(f.flags);
-            }
-            return false;
-        }
-        if (f.type_index >= type_count) {
-            if (err_out) {
-                *err_out = std::string(owner) + "." + std::string(*fname) + ": type index " +
-                           std::to_string(f.type_index) + " out of range";
-            }
-            return false;
-        }
-        auto target_kind = flat_type_kind_from_u8(types[f.type_index].kind);
-        auto target_enc = flat_enc_from_u8(types[f.type_index].enc);
-        bool target_ok = false;
-        switch (*enc) {
-            case FlatEnc::Bool:
-            case FlatEnc::OptBool:
-                target_ok = (target_kind == FlatTypeKind::Builtin && target_enc == FlatEnc::Bool);
-                break;
-            case FlatEnc::Byte:
-            case FlatEnc::OptByte:
-                target_ok = (target_kind == FlatTypeKind::Builtin && target_enc == FlatEnc::Byte);
-                break;
-            case FlatEnc::Int:
-            case FlatEnc::OptInt:
-                target_ok = (target_kind == FlatTypeKind::Builtin && target_enc == FlatEnc::Int);
-                break;
-            case FlatEnc::Long:
-            case FlatEnc::OptLong:
-                target_ok = (target_kind == FlatTypeKind::Builtin && target_enc == FlatEnc::Long);
-                break;
-            case FlatEnc::Str:
-            case FlatEnc::OptStr:
-                target_ok = (target_kind == FlatTypeKind::Builtin && target_enc == FlatEnc::Str);
-                break;
-            case FlatEnc::InlineNode:
-                target_ok = (target_kind == FlatTypeKind::Product);
-                break;
-            case FlatEnc::SimpleSum:
-            case FlatEnc::OptSimpleSum:
-                target_ok = (target_kind == FlatTypeKind::SimpleSum);
-                break;
-            case FlatEnc::Node:
-            case FlatEnc::OptNode:
-                target_ok =
-                    (target_kind == FlatTypeKind::Product || target_kind == FlatTypeKind::Sum);
-                break;
-            case FlatEnc::Seq:
-                target_ok = (target_kind.has_value() && target_enc.has_value());
-                break;
-        }
-        if (!target_ok) {
-            if (err_out) {
-                *err_out = std::string(owner) + "." + std::string(*fname) +
-                           ": encoding targets incompatible type index " +
-                           std::to_string(f.type_index);
-            }
-            return false;
-        }
-    }
-    return true;
-}
-
-inline std::pair<size_t, size_t> elem_layout(const FlatTree* flat, uint16_t elem_ty) noexcept {
-    const FlatTypeInfo& t = flat->schema->types[elem_ty];
-    auto enc = flat_enc_from_u8(t.enc);
-    assert(enc.has_value() && "schema and host ABI agree (handshake)");
-    switch (*enc) {
-        case FlatEnc::InlineNode:
-            return {static_cast<size_t>(t.record_size), static_cast<size_t>(t.record_align)};
-        case FlatEnc::Node:
-            return {sizeof(const uint8_t*), alignof(const uint8_t*)};
-        case FlatEnc::Str:
-            return {sizeof(Str), alignof(Str)};
-        case FlatEnc::Bool:
-        case FlatEnc::Byte:
-        case FlatEnc::SimpleSum:
-            return {1, 1};
-        case FlatEnc::Int:
-            return {sizeof(int32_t), alignof(int32_t)};
-        case FlatEnc::Long:
-            return {sizeof(int64_t), alignof(int64_t)};
-        default:
-            assert(false && "sequence element encodings are never optional or seq");
-            return {1, 1};
-    }
-}
-
-struct NodeRecord {
-    const uint8_t* base;
-    FieldSlice fields;
-    const FlatCtorInfo* ctor;
-};
-
-inline NodeRecord node_record(const FlatTree* flat, uint16_t ty, const uint8_t* ptr) noexcept {
-    const FlatSchema* s = flat->schema;
-    if (ty >= s->type_count || ptr == nullptr) {
-        return NodeRecord{nullptr, FieldSlice(), nullptr};
-    }
-    const FlatTypeInfo& t = s->types[ty];
-    const FlatFieldInfo* all_fields = s->fields;
-    auto kind = flat_type_kind_from_u8(t.kind);
-    if (kind == FlatTypeKind::Product) {
-        FieldSlice fields(
-            t.field_count ? all_fields + t.field_off : nullptr,
-            t.field_count
-        );
-        return NodeRecord{ptr, fields, nullptr};
-    }
-    if (kind == FlatTypeKind::Sum) {
-        uint16_t tag = read_unaligned<uint16_t>(ptr);
-        if (tag >= t.ctor_count) {
-            return NodeRecord{nullptr, FieldSlice(), nullptr};
-        }
-        size_t ctor_idx = static_cast<size_t>(t.ctor_off) + tag;
-        if (ctor_idx >= s->ctor_count) {
-            return NodeRecord{nullptr, FieldSlice(), nullptr};
-        }
-        const FlatCtorInfo& ctor = s->ctors[ctor_idx];
-        if (ctor.payload_size == NONE_U16) {
-            return NodeRecord{nullptr, FieldSlice(), &ctor};
-        }
-        const uint8_t* payload_ptr = read_unaligned<const uint8_t*>(ptr + sizeof(const uint8_t*));
-        FieldSlice fields(
-            ctor.field_count ? all_fields + ctor.field_off : nullptr,
-            ctor.field_count
-        );
-        return NodeRecord{payload_ptr, fields, &ctor};
-    }
-    return NodeRecord{nullptr, FieldSlice(), nullptr};
-}
-
-inline std::optional<std::string_view> simple_variant_name(
-    const FlatTree* flat,
-    uint16_t ty,
-    uint8_t tag
-) noexcept {
-    const FlatSchema* s = flat->schema;
-    if (ty >= s->type_count) {
-        return std::nullopt;
-    }
-    const FlatTypeInfo& t = s->types[ty];
-    if (flat_type_kind_from_u8(t.kind) != FlatTypeKind::SimpleSum) {
-        return std::nullopt;
-    }
-    if (static_cast<uint16_t>(tag) >= t.ctor_count) {
-        return std::nullopt;
-    }
-    size_t idx = static_cast<size_t>(t.ctor_off) + tag;
-    if (idx >= s->ctor_count) {
-        return std::nullopt;
-    }
-    return s->resolve_name(s->ctors[idx].name);
-}
-
-} // namespace detail
+using FieldSlice = Slice<FlatFieldInfo>;
+using DiagnosticSlice = Slice<AsdlDiagnostic>;
 
 inline bool validate_schema(
     const FlatSchema& schema,
     uint32_t abi_version,
     std::string* err_out = nullptr
 ) {
-    if (schema.runtime_abi_version != RUNTIME_ABI_VERSION) {
-        if (err_out) {
-            *err_out = "schema runtime_abi_version " +
-                       std::to_string(schema.runtime_abi_version) +
-                       " does not match host RUNTIME_ABI_VERSION " +
-                       std::to_string(RUNTIME_ABI_VERSION);
-        }
-        return false;
+    ::AsdlStr err{};
+    if (::asdl_validate_schema(&schema, abi_version, err_out != nullptr ? &err : nullptr)) {
+        return true;
     }
-    if (schema.abi_version != abi_version) {
-        if (err_out) {
-            *err_out = "schema abi_version " + std::to_string(schema.abi_version) +
-                       " does not match host abi_version " + std::to_string(abi_version);
-        }
-        return false;
+    if (err_out != nullptr) {
+        err_out->assign(err.ptr != nullptr ? err.ptr : "", err.len);
     }
-    if (schema.flags != 0) {
-        if (err_out) {
-            *err_out = "schema has unknown flags " + std::to_string(schema.flags);
-        }
-        return false;
-    }
-    if (schema.strings_len > 0 && schema.strings == nullptr) {
-        if (err_out) {
-            *err_out = "null string table";
-        }
-        return false;
-    }
-    if (schema.type_count > 0 && schema.types == nullptr) {
-        if (err_out) {
-            *err_out = "null type table";
-        }
-        return false;
-    }
-    if (schema.ctor_count > 0 && schema.ctors == nullptr) {
-        if (err_out) {
-            *err_out = "null constructor table";
-        }
-        return false;
-    }
-    if (schema.field_count > 0 && schema.fields == nullptr) {
-        if (err_out) {
-            *err_out = "null field table";
-        }
-        return false;
-    }
-    if (!detail::validate_name(
-            schema.strings,
-            schema.strings_len,
-            schema.module_name,
-            "schema module_name",
-            err_out
-        )) {
-        return false;
-    }
+    return false;
+}
 
-    for (uint16_t i = 0; i < schema.type_count; ++i) {
-        const FlatTypeInfo& t = schema.types[i];
-        std::string what = "type[" + std::to_string(i) + "]";
-        auto name = detail::validate_name(schema.strings, schema.strings_len, t.name, what, err_out);
-        if (!name) {
-            return false;
-        }
-        auto kind = flat_type_kind_from_u8(t.kind);
-        if (!kind) {
-            if (err_out) {
-                *err_out = "type " + std::string(*name) + ": unknown kind " +
-                           std::to_string(t.kind);
-            }
-            return false;
-        }
-        auto enc = flat_enc_from_u8(t.enc);
-        if (!enc) {
-            if (err_out) {
-                *err_out = "type " + std::string(*name) + ": unknown encoding " +
-                           std::to_string(t.enc);
-            }
-            return false;
-        }
-        bool enc_ok = false;
-        if (*kind == FlatTypeKind::Product &&
-            (*enc == FlatEnc::InlineNode || *enc == FlatEnc::Node)) {
-            enc_ok = true;
-        } else if (*kind == FlatTypeKind::Sum && *enc == FlatEnc::Node) {
-            enc_ok = true;
-        } else if (*kind == FlatTypeKind::SimpleSum && *enc == FlatEnc::SimpleSum) {
-            enc_ok = true;
-        } else if (*kind == FlatTypeKind::Builtin &&
-                   (*enc == FlatEnc::Bool || *enc == FlatEnc::Byte || *enc == FlatEnc::Int ||
-                    *enc == FlatEnc::Long || *enc == FlatEnc::Str)) {
-            enc_ok = true;
-        }
-        if (!enc_ok) {
-            if (err_out) {
-                *err_out = "type " + std::string(*name) + ": incompatible kind and encoding";
-            }
-            return false;
-        }
-        if ((t.flags & ~TYPE_FLAG_STABLE) != 0) {
-            if (err_out) {
-                *err_out =
-                    "type " + std::string(*name) + ": unknown flags " + std::to_string(t.flags);
-            }
-            return false;
-        }
-        if (*kind == FlatTypeKind::Builtin && t.is_stable()) {
-            if (err_out) {
-                *err_out = "type " + std::string(*name) + ": builtin cannot be marked @stable";
-            }
-            return false;
-        }
-        if (*kind == FlatTypeKind::Product) {
-            if (t.record_size == 0) {
-                if (err_out) {
-                    *err_out = "type " + std::string(*name) + ": product has zero record_size";
-                }
-                return false;
-            }
-            if (t.record_align == 0 || (t.record_align & (t.record_align - 1)) != 0) {
-                if (err_out) {
-                    *err_out = "type " + std::string(*name) + ": product has invalid record_align " +
-                               std::to_string(t.record_align);
-                }
-                return false;
-            }
-            if (!detail::validate_field_range(
-                    *name,
-                    schema.strings,
-                    schema.strings_len,
-                    schema.types,
-                    schema.fields,
-                    schema.field_count,
-                    t.field_off,
-                    t.field_count,
-                    schema.type_count,
-                    t.record_size,
-                    err_out
-                )) {
-                return false;
-            }
-        }
-        if (*kind == FlatTypeKind::SimpleSum || *kind == FlatTypeKind::Sum) {
-            if (static_cast<uint32_t>(t.ctor_off) + static_cast<uint32_t>(t.ctor_count) >
-                static_cast<uint32_t>(schema.ctor_count)) {
-                if (err_out) {
-                    *err_out =
-                        "type " + std::string(*name) + ": constructor range out of bounds";
-                }
-                return false;
-            }
-            for (uint16_t j = 0; j < t.ctor_count; ++j) {
-                const FlatCtorInfo& c = schema.ctors[static_cast<size_t>(t.ctor_off) + j];
-                std::string cwhat =
-                    "type " + std::string(*name) + " ctor[" + std::to_string(j) + "]";
-                auto cname = detail::validate_name(
-                    schema.strings,
-                    schema.strings_len,
-                    c.name,
-                    cwhat,
-                    err_out
-                );
-                if (!cname) {
-                    return false;
-                }
-                if (c.type_index != i) {
-                    if (err_out) {
-                        *err_out = "constructor " + std::string(*cname) +
-                                   ": lists owning type " + std::to_string(c.type_index);
-                    }
-                    return false;
-                }
-                if (c.tag != j) {
-                    if (err_out) {
-                        *err_out = "constructor " + std::string(*cname) + ": tag " +
-                                   std::to_string(c.tag) + " != its position " +
-                                   std::to_string(j);
-                    }
-                    return false;
-                }
-                std::optional<uint16_t> owner_size;
-                if (*kind == FlatTypeKind::SimpleSum) {
-                    if (c.field_count != 0) {
-                        if (err_out) {
-                            *err_out = "constructor " + std::string(*cname) +
-                                       ": simple sum constructor has fields";
-                        }
-                        return false;
-                    }
-                    if (c.payload_size != NONE_U16) {
-                        if (err_out) {
-                            *err_out = "constructor " + std::string(*cname) +
-                                       ": simple sum constructor has payload_size";
-                        }
-                        return false;
-                    }
-                } else {
-                    if (c.payload_size == 0) {
-                        if (err_out) {
-                            *err_out = "constructor " + std::string(*cname) +
-                                       ": has zero payload_size";
-                        }
-                        return false;
-                    }
-                    if (c.field_count > 0 && c.payload_size == NONE_U16) {
-                        if (err_out) {
-                            *err_out = "constructor " + std::string(*cname) +
-                                       ": has fields without payload_size";
-                        }
-                        return false;
-                    }
-                    if (c.field_count == 0 && c.payload_size != NONE_U16) {
-                        if (err_out) {
-                            *err_out = "constructor " + std::string(*cname) +
-                                       ": bare constructor has payload_size";
-                        }
-                        return false;
-                    }
-                    if (c.payload_size != NONE_U16) {
-                        owner_size = c.payload_size;
-                    }
-                }
-                if (!detail::validate_field_range(
-                        *cname,
-                        schema.strings,
-                        schema.strings_len,
-                        schema.types,
-                        schema.fields,
-                        schema.field_count,
-                        c.field_off,
-                        c.field_count,
-                        schema.type_count,
-                        owner_size,
-                        err_out
-                    )) {
-                    return false;
-                }
-            }
-        }
-    }
-    return true;
+inline const FlatDialect* bundle_lookup(
+    const FlatDialectBundle* bundle,
+    std::string_view name
+) noexcept {
+    return ::asdl_bundle_lookup(bundle, name.data(), name.size());
 }
 
 class TreeView;
@@ -1174,6 +589,14 @@ class Value;
 struct SimpleSumVal {
     uint16_t type_index;
     uint8_t tag;
+
+    static constexpr SimpleSumVal from_c(::AsdlSimpleSumValue v) noexcept {
+        return SimpleSumVal{v.type_index, v.value};
+    }
+
+    constexpr ::AsdlSimpleSumValue as_c() const noexcept {
+        return ::AsdlSimpleSumValue{type_index, tag};
+    }
 
     constexpr bool operator==(const SimpleSumVal& other) const noexcept {
         return type_index == other.type_index && tag == other.tag;
@@ -1224,14 +647,8 @@ public:
             return std::nullopt;
         }
         if (raw->root_ptr != nullptr) {
-            if (raw->root_type >= schema->type_count || schema->types == nullptr) {
-                if (err_out) {
-                    *err_out = AbiError::invalid_root_type(raw->root_type, schema->type_count);
-                }
-                return std::nullopt;
-            }
-            auto kind = flat_type_kind_from_u8(schema->types[raw->root_type].kind);
-            if (kind != FlatTypeKind::Product && kind != FlatTypeKind::Sum) {
+            ::AsdlNode root_node{};
+            if (!::asdl_tree_root(raw, &root_node)) {
                 if (err_out) {
                     *err_out = AbiError::invalid_root_type(raw->root_type, schema->type_count);
                 }
@@ -1246,21 +663,29 @@ public:
     constexpr const FlatTree* raw() const noexcept { return raw_; }
     constexpr TreeView view() const noexcept { return TreeView(raw_); }
     uint32_t runtime_abi_version() const noexcept { return raw_->schema->runtime_abi_version; }
-
     uint32_t abi_version() const noexcept { return raw_->schema->abi_version; }
-
     uint64_t schema_hash() const noexcept { return raw_->schema->schema_hash; }
+    std::string_view module_name() const noexcept {
+        return as_view(::asdl_schema_module_name(raw_->schema));
+    }
 
     uint32_t status() const noexcept { return raw_->status; }
     bool is_ok() const noexcept { return raw_->status == STATUS_OK; }
     bool has_root() const noexcept { return raw_->root_ptr != nullptr; }
     bool has_copied_input() const noexcept { return (raw_->flags & TREE_FLAG_COPIED_INPUT) != 0; }
 
-    inline std::optional<Node> try_root() const noexcept;
-    std::string_view resolve_name(FlatName name) const noexcept {
-        return raw_->schema->resolve_name(name);
+    DiagnosticSlice diagnostics() const noexcept {
+        if (raw_ == nullptr || raw_->diagnostic_count == 0 || raw_->diagnostics == nullptr) {
+            return DiagnosticSlice();
+        }
+        return DiagnosticSlice(raw_->diagnostics, raw_->diagnostic_count);
     }
 
+    std::string_view resolve_name(FlatName name) const noexcept {
+        return as_view(::asdl_schema_resolve_name(raw_->schema, name));
+    }
+
+    inline std::optional<Node> try_root() const noexcept;
     inline Node root() const noexcept;
 
     template <typename T>
@@ -1283,60 +708,51 @@ public:
     }
 
     std::optional<uint16_t> type_by_name(std::string_view name) const noexcept {
-        const FlatSchema* s = raw_->schema;
-        for (uint16_t i = 0; i < s->type_count; ++i) {
-            if (s->resolve_name(s->types[i].name) == name) {
-                return i;
-            }
+        uint16_t idx = 0;
+        if (!::asdl_schema_type_by_name(raw_->schema, name.data(), name.size(), &idx)) {
+            return std::nullopt;
         }
-        return std::nullopt;
+        return idx;
     }
 
     std::optional<uint32_t> kind_by_name(std::string_view ctor_name) const noexcept {
-        const FlatSchema* s = raw_->schema;
-        for (uint16_t i = 0; i < s->ctor_count; ++i) {
-            if (s->resolve_name(s->ctors[i].name) == ctor_name) {
-                return static_cast<uint32_t>(i);
-            }
+        uint32_t idx = 0;
+        if (!::asdl_schema_ctor_by_name(raw_->schema, ctor_name.data(), ctor_name.size(), &idx)) {
+            return std::nullopt;
         }
-        return std::nullopt;
+        return idx;
     }
 
     std::optional<std::string_view> simple_variant_name(uint16_t ty, uint8_t tag) const noexcept {
-        return detail::simple_variant_name(raw_, ty, tag);
+        ::AsdlStr name{};
+        if (!::asdl_simple_sum_name(raw_->schema, ty, tag, &name)) {
+            return std::nullopt;
+        }
+        return as_view(name);
     }
 
     std::optional<uint16_t> sum_tag(uint16_t ty, const uint8_t* ptr) const noexcept {
-        if (raw_ == nullptr || raw_->schema == nullptr || ptr == nullptr) {
+        ::AsdlNode node{raw_, ptr, ty};
+        ::AsdlNodeRecord rec = ::asdl_node_record(&node);
+        if (rec.ctor == nullptr) {
             return std::nullopt;
         }
-        const FlatSchema* s = raw_->schema;
-        if (ty >= s->type_count) {
-            return std::nullopt;
-        }
-        const FlatTypeInfo& t = s->types[ty];
-        if (flat_type_kind_from_u8(t.kind) != FlatTypeKind::Sum) {
-            return std::nullopt;
-        }
-        return detail::read_unaligned<uint16_t>(ptr);
+        return rec.ctor->tag;
     }
 
     std::optional<std::pair<const uint8_t*, size_t>> product_ptr(
         uint16_t ty,
         const uint8_t* ptr
     ) const noexcept {
-        if (raw_ == nullptr || raw_->schema == nullptr || ptr == nullptr) {
+        ::AsdlNode node{raw_, ptr, ty};
+        ::AsdlNodeRecord rec = ::asdl_node_record(&node);
+        if (rec.record_ptr == nullptr || rec.ctor != nullptr) {
             return std::nullopt;
         }
-        const FlatSchema* s = raw_->schema;
-        if (ty >= s->type_count) {
-            return std::nullopt;
-        }
-        const FlatTypeInfo& t = s->types[ty];
-        if (flat_type_kind_from_u8(t.kind) != FlatTypeKind::Product) {
-            return std::nullopt;
-        }
-        return std::pair<const uint8_t*, size_t>{ptr, static_cast<size_t>(t.record_size)};
+        return std::pair<const uint8_t*, size_t>{
+            rec.record_ptr,
+            static_cast<size_t>(raw_->schema->types[ty].record_size)
+        };
     }
 
     std::optional<std::pair<const uint8_t*, size_t>> payload_ptr(
@@ -1344,34 +760,15 @@ public:
         const uint8_t* ptr,
         uint16_t tag
     ) const noexcept {
-        if (raw_ == nullptr || raw_->schema == nullptr || ptr == nullptr) {
+        ::AsdlNode node{raw_, ptr, ty};
+        ::AsdlNodeRecord rec = ::asdl_node_record(&node);
+        if (rec.ctor == nullptr || rec.ctor->tag != tag || rec.record_ptr == nullptr) {
             return std::nullopt;
         }
-        const FlatSchema* s = raw_->schema;
-        if (ty >= s->type_count) {
-            return std::nullopt;
-        }
-        const FlatTypeInfo& t = s->types[ty];
-        if (flat_type_kind_from_u8(t.kind) != FlatTypeKind::Sum) {
-            return std::nullopt;
-        }
-        uint16_t node_tag = detail::read_unaligned<uint16_t>(ptr);
-        if (node_tag != tag || tag >= t.ctor_count) {
-            return std::nullopt;
-        }
-        size_t ctor_idx = static_cast<size_t>(t.ctor_off) + tag;
-        if (ctor_idx >= s->ctor_count) {
-            return std::nullopt;
-        }
-        const FlatCtorInfo& ctor = s->ctors[ctor_idx];
-        if (ctor.payload_size == NONE_U16) {
-            return std::nullopt;
-        }
-        const uint8_t* payload = detail::read_unaligned<const uint8_t*>(ptr + sizeof(const uint8_t*));
-        if (payload == nullptr) {
-            return std::nullopt;
-        }
-        return std::pair<const uint8_t*, size_t>{payload, static_cast<size_t>(ctor.payload_size)};
+        return std::pair<const uint8_t*, size_t>{
+            rec.record_ptr,
+            static_cast<size_t>(rec.ctor->payload_size)
+        };
     }
 
     template <typename T>
@@ -1421,20 +818,14 @@ public:
 
     Tree& operator=(Tree&& other) noexcept {
         if (this != &other) {
-            if (raw_ != nullptr && raw_->release != nullptr) {
-                raw_->release(const_cast<FlatTree*>(raw_));
-            }
+            ::asdl_tree_free(const_cast<FlatTree*>(raw_));
             raw_ = other.raw_;
             other.raw_ = nullptr;
         }
         return *this;
     }
 
-    ~Tree() {
-        if (raw_ != nullptr && raw_->release != nullptr) {
-            raw_->release(const_cast<FlatTree*>(raw_));
-        }
-    }
+    ~Tree() { ::asdl_tree_free(const_cast<FlatTree*>(raw_)); }
 
     FlatTree* into_raw() noexcept {
         FlatTree* ptr = const_cast<FlatTree*>(raw_);
@@ -1448,93 +839,83 @@ private:
 
 class Node {
 public:
+    constexpr explicit Node(::AsdlNode raw) noexcept : raw_(raw) {}
+
     constexpr Node(const FlatTree* raw, const uint8_t* ptr, uint16_t ty) noexcept
-        : raw_(raw), ptr_(ptr), ty_(ty) {}
+        : raw_{raw, ptr, ty} {}
 
-    constexpr TreeView tree() const noexcept { return TreeView(raw_); }
+    constexpr ::AsdlNode as_c() const noexcept { return raw_; }
+    constexpr TreeView tree() const noexcept { return TreeView(raw_.tree); }
+    constexpr uint16_t type_index() const noexcept { return raw_.type_index; }
+    constexpr const uint8_t* as_ptr() const noexcept { return raw_.ptr; }
 
-    constexpr uint16_t type_index() const noexcept { return ty_; }
-
-    constexpr const uint8_t* as_ptr() const noexcept { return ptr_; }
-
-    std::string_view type_name() const noexcept {
-        if (ty_ >= raw_->schema->type_count) {
-            return std::string_view();
-        }
-        return raw_->schema->resolve_name(raw_->schema->types[ty_].name);
-    }
+    std::string_view type_name() const noexcept { return as_view(::asdl_node_type_name(&raw_)); }
 
     std::optional<std::string_view> kind() const noexcept {
-        auto rec = detail::node_record(raw_, ty_, ptr_);
-        if (rec.ctor == nullptr) {
+        ::AsdlStr name{};
+        if (!::asdl_node_ctor_name(&raw_, &name)) {
             return std::nullopt;
         }
-        return raw_->schema->resolve_name(rec.ctor->name);
+        return as_view(name);
     }
 
     std::optional<uint32_t> kind_id() const noexcept {
-        const FlatSchema* s = raw_->schema;
-        if (ty_ >= s->type_count || ptr_ == nullptr) {
+        ::AsdlNodeRecord rec = ::asdl_node_record(&raw_);
+        if (rec.ctor == nullptr) {
             return std::nullopt;
         }
-        const FlatTypeInfo& t = s->types[ty_];
-        if (flat_type_kind_from_u8(t.kind) != FlatTypeKind::Sum) {
-            return std::nullopt;
-        }
-        uint16_t tag = detail::read_unaligned<uint16_t>(ptr_);
-        if (tag >= t.ctor_count) {
-            return std::nullopt;
-        }
-        return static_cast<uint32_t>(t.ctor_off) + static_cast<uint32_t>(tag);
+        return static_cast<uint32_t>(rec.ctor - raw_.tree->schema->ctors);
     }
 
-    std::optional<uint16_t> sum_tag() const noexcept { return tree().sum_tag(ty_, ptr_); }
+    std::optional<uint16_t> sum_tag() const noexcept {
+        return tree().sum_tag(raw_.type_index, raw_.ptr);
+    }
 
     std::optional<std::pair<const uint8_t*, size_t>> product_ptr() const noexcept {
-        return tree().product_ptr(ty_, ptr_);
+        return tree().product_ptr(raw_.type_index, raw_.ptr);
     }
 
     std::optional<std::pair<const uint8_t*, size_t>> payload_ptr(uint16_t tag) const noexcept {
-        return tree().payload_ptr(ty_, ptr_, tag);
+        return tree().payload_ptr(raw_.type_index, raw_.ptr, tag);
     }
 
     FieldSlice fields() const noexcept {
-        return detail::node_record(raw_, ty_, ptr_).fields;
+        ::AsdlNodeRecord rec = ::asdl_node_record(&raw_);
+        return FieldSlice(rec.fields, rec.field_count);
     }
 
     inline std::optional<Value> field(std::string_view name) const noexcept;
-
     inline std::optional<Value> field_at(size_t i) const noexcept;
 
     template <typename T>
     const T* as_product(std::string_view expected_type_name) const noexcept {
         auto ty = tree().type_by_name(expected_type_name);
-        if (!ty || *ty != ty_) {
+        if (!ty || *ty != raw_.type_index) {
             return nullptr;
         }
-        return tree().template product<T>(*ty, ptr_);
+        return tree().template product<T>(*ty, raw_.ptr);
     }
 
     template <typename T>
     const T* as_payload(std::string_view expected_type_name, uint16_t tag) const noexcept {
         auto ty = tree().type_by_name(expected_type_name);
-        if (!ty || *ty != ty_) {
+        if (!ty || *ty != raw_.type_index) {
             return nullptr;
         }
-        return tree().template payload<T>(*ty, ptr_, tag);
+        return tree().template payload<T>(*ty, raw_.ptr, tag);
     }
 
     inline std::string to_sexpr() const;
 
 private:
-    const FlatTree* raw_;
-    const uint8_t* ptr_;
-    uint16_t ty_;
+    ::AsdlNode raw_;
 };
 
 class SeqView {
 public:
     class Iterator;
+
+    constexpr explicit SeqView(::AsdlSeqView raw) noexcept : raw_(raw) {}
 
     constexpr SeqView(
         const FlatTree* raw,
@@ -1542,356 +923,241 @@ public:
         uint32_t len,
         uint16_t elem_ty
     ) noexcept
-        : raw_(raw), data_ptr_(data_ptr), len_(len), elem_ty_(elem_ty) {}
+        : raw_{raw, data_ptr, len, elem_ty} {}
 
-    constexpr size_t len() const noexcept { return len_; }
-
-    constexpr size_t size() const noexcept { return len_; }
-
-    constexpr bool is_empty() const noexcept { return len_ == 0; }
-
-    constexpr bool empty() const noexcept { return len_ == 0; }
-
-    constexpr uint16_t elem_type() const noexcept { return elem_ty_; }
+    constexpr ::AsdlSeqView as_c() const noexcept { return raw_; }
+    constexpr size_t len() const noexcept { return raw_.len; }
+    constexpr size_t size() const noexcept { return raw_.len; }
+    constexpr bool is_empty() const noexcept { return raw_.len == 0; }
+    constexpr bool empty() const noexcept { return raw_.len == 0; }
+    constexpr uint16_t elem_type() const noexcept { return raw_.elem_type; }
 
     inline std::optional<Value> get(size_t i) const noexcept;
-
     inline Value operator[](size_t i) const noexcept;
-
     inline Iterator begin() const noexcept;
     inline Iterator end() const noexcept;
 
 private:
-    const FlatTree* raw_;
-    const uint8_t* data_ptr_;
-    uint32_t len_;
-    uint16_t elem_ty_;
+    ::AsdlSeqView raw_;
 };
 
 enum class ValueKind : uint8_t {
-    None,
-    Bool,
-    Byte,
-    Int,
-    Long,
-    Str,
-    SimpleSum,
-    Node,
-    Seq,
+    None = ASDL_VALUE_KIND_NONE,
+    Bool = ASDL_VALUE_KIND_BOOL,
+    Byte = ASDL_VALUE_KIND_BYTE,
+    Int = ASDL_VALUE_KIND_INT,
+    Long = ASDL_VALUE_KIND_LONG,
+    Str = ASDL_VALUE_KIND_STR,
+    SimpleSum = ASDL_VALUE_KIND_SIMPLE_SUM,
+    Node = ASDL_VALUE_KIND_NODE,
+    Seq = ASDL_VALUE_KIND_SEQ,
 };
 
 class Value {
 public:
+    constexpr explicit Value(::AsdlValue raw) noexcept : raw_(raw) {}
+
     static constexpr Value none() noexcept { return Value(); }
 
     static constexpr Value from_bool(bool v) noexcept {
-        Value out;
-        out.kind_ = ValueKind::Bool;
-        out.payload_.bool_val = v;
-        return out;
+        ::AsdlValue raw{};
+        raw.kind = ASDL_VALUE_KIND_BOOL;
+        raw.data.bool_val = v;
+        return Value(raw);
     }
 
     static constexpr Value from_byte(uint8_t v) noexcept {
-        Value out;
-        out.kind_ = ValueKind::Byte;
-        out.payload_.byte_val = v;
-        return out;
+        ::AsdlValue raw{};
+        raw.kind = ASDL_VALUE_KIND_BYTE;
+        raw.data.byte_val = v;
+        return Value(raw);
     }
 
     static constexpr Value from_int(int32_t v) noexcept {
-        Value out;
-        out.kind_ = ValueKind::Int;
-        out.payload_.int_val = v;
-        return out;
+        ::AsdlValue raw{};
+        raw.kind = ASDL_VALUE_KIND_INT;
+        raw.data.int_val = v;
+        return Value(raw);
     }
 
     static constexpr Value from_long(int64_t v) noexcept {
-        Value out;
-        out.kind_ = ValueKind::Long;
-        out.payload_.long_val = v;
-        return out;
+        ::AsdlValue raw{};
+        raw.kind = ASDL_VALUE_KIND_LONG;
+        raw.data.long_val = v;
+        return Value(raw);
     }
 
     static constexpr Value from_str(std::string_view v) noexcept {
-        Value out;
-        out.kind_ = ValueKind::Str;
-        out.payload_.str_val = v;
-        return out;
+        ::AsdlValue raw{};
+        raw.kind = ASDL_VALUE_KIND_STR;
+        raw.data.str_val = Str::from_view(v).as_c();
+        return Value(raw);
     }
 
     static constexpr Value from_simple_sum(uint16_t ty, uint8_t tag) noexcept {
-        Value out;
-        out.kind_ = ValueKind::SimpleSum;
-        out.payload_.simple_sum_val = SimpleSumVal{ty, tag};
-        return out;
+        ::AsdlValue raw{};
+        raw.kind = ASDL_VALUE_KIND_SIMPLE_SUM;
+        raw.data.simple_sum = ::AsdlSimpleSumValue{ty, tag};
+        return Value(raw);
     }
 
     static constexpr Value from_node(Node v) noexcept {
-        Value out;
-        out.kind_ = ValueKind::Node;
-        out.payload_.node_val = v;
-        return out;
+        ::AsdlValue raw{};
+        raw.kind = ASDL_VALUE_KIND_NODE;
+        raw.data.node = v.as_c();
+        return Value(raw);
     }
 
     static constexpr Value from_seq(SeqView v) noexcept {
-        Value out;
-        out.kind_ = ValueKind::Seq;
-        out.payload_.seq_val = v;
-        return out;
+        ::AsdlValue raw{};
+        raw.kind = ASDL_VALUE_KIND_SEQ;
+        raw.data.seq = v.as_c();
+        return Value(raw);
     }
 
-    constexpr ValueKind kind() const noexcept { return kind_; }
+    constexpr const ::AsdlValue& as_c() const noexcept { return raw_; }
+    constexpr ValueKind kind() const noexcept { return static_cast<ValueKind>(raw_.kind); }
 
-    constexpr bool is_none() const noexcept { return kind_ == ValueKind::None; }
-    constexpr bool is_bool() const noexcept { return kind_ == ValueKind::Bool; }
-    constexpr bool is_byte() const noexcept { return kind_ == ValueKind::Byte; }
-    constexpr bool is_int() const noexcept { return kind_ == ValueKind::Int; }
-    constexpr bool is_long() const noexcept { return kind_ == ValueKind::Long; }
-    constexpr bool is_str() const noexcept { return kind_ == ValueKind::Str; }
-    constexpr bool is_simple_sum() const noexcept { return kind_ == ValueKind::SimpleSum; }
-    constexpr bool is_node() const noexcept { return kind_ == ValueKind::Node; }
-    constexpr bool is_seq() const noexcept { return kind_ == ValueKind::Seq; }
+    constexpr bool is_none() const noexcept { return raw_.kind == ASDL_VALUE_KIND_NONE; }
+    constexpr bool is_bool() const noexcept { return raw_.kind == ASDL_VALUE_KIND_BOOL; }
+    constexpr bool is_byte() const noexcept { return raw_.kind == ASDL_VALUE_KIND_BYTE; }
+    constexpr bool is_int() const noexcept { return raw_.kind == ASDL_VALUE_KIND_INT; }
+    constexpr bool is_long() const noexcept { return raw_.kind == ASDL_VALUE_KIND_LONG; }
+    constexpr bool is_str() const noexcept { return raw_.kind == ASDL_VALUE_KIND_STR; }
+    constexpr bool is_simple_sum() const noexcept {
+        return raw_.kind == ASDL_VALUE_KIND_SIMPLE_SUM;
+    }
+    constexpr bool is_node() const noexcept { return raw_.kind == ASDL_VALUE_KIND_NODE; }
+    constexpr bool is_seq() const noexcept { return raw_.kind == ASDL_VALUE_KIND_SEQ; }
 
     constexpr std::optional<bool> as_bool() const noexcept {
-        if (kind_ != ValueKind::Bool) {
+        if (raw_.kind != ASDL_VALUE_KIND_BOOL) {
             return std::nullopt;
         }
-        return payload_.bool_val;
+        return raw_.data.bool_val;
     }
 
     constexpr std::optional<uint8_t> as_byte() const noexcept {
-        if (kind_ != ValueKind::Byte) {
+        if (raw_.kind != ASDL_VALUE_KIND_BYTE) {
             return std::nullopt;
         }
-        return payload_.byte_val;
+        return raw_.data.byte_val;
     }
 
     constexpr std::optional<int32_t> as_int() const noexcept {
-        if (kind_ != ValueKind::Int) {
+        if (raw_.kind != ASDL_VALUE_KIND_INT) {
             return std::nullopt;
         }
-        return payload_.int_val;
+        return raw_.data.int_val;
     }
 
     constexpr std::optional<int64_t> as_long() const noexcept {
-        if (kind_ != ValueKind::Long) {
+        if (raw_.kind != ASDL_VALUE_KIND_LONG) {
             return std::nullopt;
         }
-        return payload_.long_val;
+        return raw_.data.long_val;
     }
 
     constexpr std::optional<std::string_view> as_str() const noexcept {
-        if (kind_ != ValueKind::Str) {
+        if (raw_.kind != ASDL_VALUE_KIND_STR) {
             return std::nullopt;
         }
-        return payload_.str_val;
+        return as_view(raw_.data.str_val);
     }
 
     constexpr std::optional<SimpleSumVal> as_simple_sum() const noexcept {
-        if (kind_ != ValueKind::SimpleSum) {
+        if (raw_.kind != ASDL_VALUE_KIND_SIMPLE_SUM) {
             return std::nullopt;
         }
-        return payload_.simple_sum_val;
+        return SimpleSumVal::from_c(raw_.data.simple_sum);
     }
 
     constexpr std::optional<Node> as_node() const noexcept {
-        if (kind_ != ValueKind::Node) {
+        if (raw_.kind != ASDL_VALUE_KIND_NODE) {
             return std::nullopt;
         }
-        return payload_.node_val;
+        return Node(raw_.data.node);
     }
 
     constexpr std::optional<SeqView> as_seq() const noexcept {
-        if (kind_ != ValueKind::Seq) {
+        if (raw_.kind != ASDL_VALUE_KIND_SEQ) {
             return std::nullopt;
         }
-        return payload_.seq_val;
+        return SeqView(raw_.data.seq);
     }
 
 private:
-    constexpr Value() noexcept : kind_(ValueKind::None), payload_() {}
+    constexpr Value() noexcept : raw_{ASDL_VALUE_KIND_NONE, {}} {}
 
-    ValueKind kind_;
-    union Payload {
-        bool bool_val;
-        uint8_t byte_val;
-        int32_t int_val;
-        int64_t long_val;
-        std::string_view str_val;
-        SimpleSumVal simple_sum_val;
-        Node node_val;
-        SeqView seq_val;
-
-        constexpr Payload() noexcept : long_val(0) {}
-    } payload_;
+    ::AsdlValue raw_;
 };
 
-namespace detail {
-
-inline Value read_field(
-    const FlatTree* flat,
-    const uint8_t* base,
-    const FlatFieldInfo& f
-) noexcept {
-    const uint8_t* p = base + f.offset;
-    auto enc = flat_enc_from_u8(f.enc);
-    assert(enc.has_value() && "schema and host ABI agree (handshake)");
-    switch (*enc) {
-        case FlatEnc::Bool:
-            return Value::from_bool(read_unaligned<uint8_t>(p) != 0);
-        case FlatEnc::Byte:
-            return Value::from_byte(read_unaligned<uint8_t>(p));
-        case FlatEnc::Int:
-            return Value::from_int(read_unaligned<int32_t>(p));
-        case FlatEnc::Long:
-            return Value::from_long(read_unaligned<int64_t>(p));
-        case FlatEnc::SimpleSum:
-            return Value::from_simple_sum(f.type_index, read_unaligned<uint8_t>(p));
-        case FlatEnc::Str:
-            return Value::from_str(read_unaligned<Str>(p).as_view());
-        case FlatEnc::Node: {
-            const uint8_t* child = read_unaligned<const uint8_t*>(p);
-            return Value::from_node(Node(flat, child, f.type_index));
-        }
-        case FlatEnc::InlineNode:
-            return Value::from_node(Node(flat, p, f.type_index));
-        case FlatEnc::OptBool: {
-            auto v = read_unaligned<OptBool>(p).get();
-            return v.has_value() ? Value::from_bool(*v) : Value::none();
-        }
-        case FlatEnc::OptByte: {
-            auto v = read_unaligned<OptByte>(p).get();
-            return v.has_value() ? Value::from_byte(*v) : Value::none();
-        }
-        case FlatEnc::OptInt: {
-            auto v = read_unaligned<OptInt>(p).get();
-            return v.has_value() ? Value::from_int(*v) : Value::none();
-        }
-        case FlatEnc::OptLong: {
-            auto v = read_unaligned<OptLong>(p).get();
-            return v.has_value() ? Value::from_long(*v) : Value::none();
-        }
-        case FlatEnc::OptSimpleSum: {
-            uint8_t v = read_unaligned<uint8_t>(p);
-            return v == NONE_U8 ? Value::none() : Value::from_simple_sum(f.type_index, v);
-        }
-        case FlatEnc::OptStr: {
-            auto s = read_unaligned<OptStr>(p).as_view();
-            return s.has_value() ? Value::from_str(*s) : Value::none();
-        }
-        case FlatEnc::OptNode: {
-            const uint8_t* child = read_unaligned<const uint8_t*>(p);
-            return child == nullptr ? Value::none()
-                                    : Value::from_node(Node(flat, child, f.type_index));
-        }
-        case FlatEnc::Seq: {
-            uint32_t len = read_unaligned<uint32_t>(p);
-            uint32_t cap = read_unaligned<uint32_t>(p + 4);
-            auto [_, elem_align] = elem_layout(flat, f.type_index);
-            size_t storage_align =
-                alignof(const uint8_t*) > elem_align ? alignof(const uint8_t*) : elem_align;
-            size_t storage_off = align_up(8, storage_align);
-            const uint8_t* storage_ptr = p + storage_off;
-            const uint8_t* data_ptr =
-                (cap == 0) ? storage_ptr : read_unaligned<const uint8_t*>(storage_ptr);
-            return Value::from_seq(SeqView(flat, data_ptr, len, f.type_index));
-        }
-    }
-    return Value::none();
-}
-
-} // namespace detail
-
 inline std::optional<Node> TreeView::try_root() const noexcept {
-    if (raw_ == nullptr || raw_->root_ptr == nullptr) {
+    ::AsdlNode node{};
+    if (!::asdl_tree_root(raw_, &node)) {
         return std::nullopt;
     }
-    return Node(raw_, raw_->root_ptr, raw_->root_type);
+    return Node(node);
 }
 
 inline Node TreeView::root() const noexcept {
-    assert(raw_ != nullptr && raw_->root_ptr != nullptr);
-    return Node(raw_, raw_->root_ptr, raw_->root_type);
+    ::AsdlNode node{};
+    bool ok = ::asdl_tree_root(raw_, &node);
+    assert(ok && "TreeView::root() called on tree without valid root");
+    (void)ok;
+    return Node(node);
 }
 
 inline std::optional<Node> TreeView::port_node(
     PortRef port,
     std::string_view type_name
 ) const noexcept {
-    if (port.ptr == nullptr) {
+    ::AsdlNode node{};
+    if (!::asdl_port_node(raw_, port, type_name.data(), type_name.size(), &node)) {
         return std::nullopt;
     }
-    auto ty = type_by_name(type_name);
-    if (!ty) {
-        return std::nullopt;
-    }
-    auto kind = flat_type_kind_from_u8(raw_->schema->types[*ty].kind);
-    if (kind != FlatTypeKind::Product && kind != FlatTypeKind::Sum) {
-        return std::nullopt;
-    }
-    return Node(raw_, port.ptr, *ty);
+    return Node(node);
 }
 
 inline std::optional<Node> TreeView::opt_port_node(
     OptPortRef port,
     std::string_view type_name
 ) const noexcept {
-    auto p = port.get();
-    if (!p) {
+    ::AsdlNode node{};
+    if (!::asdl_opt_port_node(raw_, port, type_name.data(), type_name.size(), &node)) {
         return std::nullopt;
     }
-    return port_node(*p, type_name);
+    return Node(node);
 }
 
 inline std::optional<Value> Node::field(std::string_view name) const noexcept {
-    auto rec = detail::node_record(raw_, ty_, ptr_);
-    const FlatSchema* s = raw_->schema;
-    for (const FlatFieldInfo& f : rec.fields) {
-        if (s->resolve_name(f.name) == name) {
-            return detail::read_field(raw_, rec.base, f);
-        }
+    ::AsdlValue val{};
+    if (!::asdl_node_field_by_name(&raw_, name.data(), name.size(), &val)) {
+        return std::nullopt;
     }
-    return std::nullopt;
+    return Value(val);
 }
 
 inline std::optional<Value> Node::field_at(size_t i) const noexcept {
-    auto rec = detail::node_record(raw_, ty_, ptr_);
-    if (i >= rec.fields.len()) {
+    if (i > NONE_U16) {
         return std::nullopt;
     }
-    return detail::read_field(raw_, rec.base, rec.fields[i]);
+    ::AsdlValue val{};
+    if (!::asdl_node_field_at(&raw_, static_cast<uint16_t>(i), &val)) {
+        return std::nullopt;
+    }
+    return Value(val);
 }
 
 inline std::optional<Value> SeqView::get(size_t i) const noexcept {
-    if (i >= len_) {
+    if (i >= raw_.len) {
         return std::nullopt;
     }
-    auto [stride, _] = detail::elem_layout(raw_, elem_ty_);
-    const uint8_t* p = data_ptr_ + i * stride;
-    const FlatTypeInfo& t = raw_->schema->types[elem_ty_];
-    auto enc = flat_enc_from_u8(t.enc);
-    assert(enc.has_value() && "schema and host ABI agree (handshake)");
-    switch (*enc) {
-        case FlatEnc::Str:
-            return Value::from_str(detail::read_unaligned<Str>(p).as_view());
-        case FlatEnc::SimpleSum:
-            return Value::from_simple_sum(elem_ty_, detail::read_unaligned<uint8_t>(p));
-        case FlatEnc::Int:
-            return Value::from_int(detail::read_unaligned<int32_t>(p));
-        case FlatEnc::Long:
-            return Value::from_long(detail::read_unaligned<int64_t>(p));
-        case FlatEnc::Bool:
-            return Value::from_bool(detail::read_unaligned<uint8_t>(p) != 0);
-        case FlatEnc::Byte:
-            return Value::from_byte(detail::read_unaligned<uint8_t>(p));
-        case FlatEnc::InlineNode:
-            return Value::from_node(Node(raw_, p, elem_ty_));
-        case FlatEnc::Node:
-            return Value::from_node(Node(raw_, detail::read_unaligned<const uint8_t*>(p), elem_ty_));
-        default:
-            assert(false && "element encodings are never optional");
-            return std::nullopt;
+    ::AsdlValue val{};
+    if (!::asdl_seq_get(&raw_, static_cast<uint32_t>(i), &val)) {
+        return std::nullopt;
     }
+    return Value(val);
 }
 
 inline Value SeqView::operator[](size_t i) const noexcept {
@@ -1937,7 +1203,7 @@ private:
 
 inline SeqView::Iterator SeqView::begin() const noexcept { return Iterator(*this, 0); }
 
-inline SeqView::Iterator SeqView::end() const noexcept { return Iterator(*this, len_); }
+inline SeqView::Iterator SeqView::end() const noexcept { return Iterator(*this, raw_.len); }
 
 namespace detail {
 
@@ -1964,7 +1230,8 @@ inline std::string camel_sexpr(std::string_view name) {
 
 inline void write_escaped(std::string_view s, std::string& out) {
     out.push_back('"');
-    for (unsigned char c : s) {
+    for (char ch : s) {
+        const auto c = static_cast<unsigned char>(ch);
         switch (c) {
             case '"':
                 out.append("\\\"");
@@ -2015,7 +1282,7 @@ inline void write_node(Node node, std::string& out) {
 
     std::vector<std::pair<size_t, Value>> rendered;
     for (size_t i = 0; i < fields.len(); ++i) {
-        std::string_view fname = s->resolve_name(fields[i].name);
+        std::string_view fname = as_view(::asdl_schema_resolve_name(s, fields[i].name));
         if (fname.substr(0, 4) == "span") {
             continue;
         }
@@ -2023,8 +1290,7 @@ inline void write_node(Node node, std::string& out) {
         bool elided = false;
         if (val.is_none()) {
             elided = true;
-        } else if (val.is_bool() && !*val.as_bool() &&
-                   fields[i].enc == static_cast<uint8_t>(FlatEnc::Bool)) {
+        } else if (val.is_bool() && !*val.as_bool() && fields[i].enc == ASDL_ENC_BOOL) {
             elided = true;
         } else if (val.is_seq() && val.as_seq()->is_empty()) {
             elided = true;
@@ -2043,7 +1309,7 @@ inline void write_node(Node node, std::string& out) {
     out.append(name);
     for (const auto& [i, val] : rendered) {
         out.append(" (");
-        out.append(s->resolve_name(fields[i].name));
+        out.append(as_view(::asdl_schema_resolve_name(s, fields[i].name)));
         out.push_back(' ');
         write_value(flat, val, out);
         out.push_back(')');
@@ -2073,9 +1339,11 @@ inline void write_value(const FlatTree* flat, Value value, std::string& out) {
             break;
         case ValueKind::SimpleSum: {
             auto ss = *value.as_simple_sum();
-            auto vname = simple_variant_name(flat, ss.type_index, ss.tag);
-            assert(vname.has_value());
-            out.append(*vname);
+            ::AsdlStr vname{};
+            bool ok = ::asdl_simple_sum_name(flat->schema, ss.type_index, ss.tag, &vname);
+            assert(ok);
+            (void)ok;
+            out.append(as_view(vname));
             break;
         }
         case ValueKind::Node:
@@ -2115,27 +1383,42 @@ inline std::string Node::to_sexpr() const {
 }
 
 static_assert(sizeof(bool) == 1 && alignof(bool) == 1);
-static_assert(sizeof(OptBool) == 1 && alignof(OptBool) == 1);
-static_assert(sizeof(OptByte) == 2 && alignof(OptByte) == 1);
-static_assert(offsetof(OptByte, is_some_flag) == 0 && offsetof(OptByte, value) == 1);
-static_assert(sizeof(OptInt) == 4 && alignof(OptInt) == 4);
-static_assert(sizeof(OptLong) == 8 && alignof(OptLong) == alignof(int64_t));
-static_assert(sizeof(Str) == 2 * sizeof(size_t) && alignof(Str) == alignof(size_t));
-static_assert(sizeof(OptStr) == 2 * sizeof(size_t) && alignof(OptStr) == alignof(size_t));
-static_assert(sizeof(PortRef) == sizeof(void*) && alignof(PortRef) == alignof(void*));
-static_assert(sizeof(OptPortRef) == sizeof(void*) && alignof(OptPortRef) == alignof(void*));
-static_assert(sizeof(FlatName) == 4 && alignof(FlatName) == 2);
-static_assert(sizeof(FlatFieldInfo) == 10 && alignof(FlatFieldInfo) == 2);
-static_assert(offsetof(FlatFieldInfo, flags) == 9);
-static_assert(sizeof(FlatCtorInfo) == 14 && alignof(FlatCtorInfo) == 2);
-static_assert(offsetof(FlatCtorInfo, payload_size) == 8);
-static_assert(sizeof(FlatTypeInfo) == 18 && alignof(FlatTypeInfo) == 2);
 static_assert(
-    offsetof(FlatTypeInfo, record_size) == 6 && offsetof(FlatTypeInfo, record_align) == 8 &&
-    offsetof(FlatTypeInfo, flags) == 9 && offsetof(FlatTypeInfo, ctor_off) == 10
+    sizeof(Str) == sizeof(::AsdlStr) && alignof(Str) == alignof(::AsdlStr) &&
+    offsetof(Str, ptr) == offsetof(::AsdlStr, ptr) &&
+    offsetof(Str, len) == offsetof(::AsdlStr, len)
 );
-static_assert(sizeof(AsdlLocation) == 16 && alignof(AsdlLocation) == alignof(int64_t));
-static_assert(sizeof(AsdlSpan) == 32 && alignof(AsdlSpan) == alignof(int64_t));
+static_assert(
+    sizeof(OptStr) == sizeof(::AsdlOptStr) && alignof(OptStr) == alignof(::AsdlOptStr) &&
+    offsetof(OptStr, ptr) == offsetof(::AsdlOptStr, ptr) &&
+    offsetof(OptStr, len) == offsetof(::AsdlOptStr, len)
+);
+static_assert(
+    sizeof(OptBool) == sizeof(::AsdlOptBool) && alignof(OptBool) == alignof(::AsdlOptBool) &&
+    offsetof(OptBool, value) == offsetof(::AsdlOptBool, value)
+);
+static_assert(
+    sizeof(OptByte) == sizeof(::AsdlOptByte) && alignof(OptByte) == alignof(::AsdlOptByte) &&
+    offsetof(OptByte, is_some_flag) == offsetof(::AsdlOptByte, is_some) &&
+    offsetof(OptByte, value) == offsetof(::AsdlOptByte, value)
+);
+static_assert(
+    sizeof(OptInt) == sizeof(::AsdlOptInt) && alignof(OptInt) == alignof(::AsdlOptInt) &&
+    offsetof(OptInt, value) == offsetof(::AsdlOptInt, value)
+);
+static_assert(
+    sizeof(OptLong) == sizeof(::AsdlOptLong) && alignof(OptLong) == alignof(::AsdlOptLong) &&
+    offsetof(OptLong, value) == offsetof(::AsdlOptLong, value)
+);
+static_assert(
+    sizeof(PortRef) == sizeof(::AsdlPortRef) && alignof(PortRef) == alignof(::AsdlPortRef) &&
+    offsetof(PortRef, ptr) == offsetof(::AsdlPortRef, ptr)
+);
+static_assert(
+    sizeof(OptPortRef) == sizeof(::AsdlOptPortRef) &&
+    alignof(OptPortRef) == alignof(::AsdlOptPortRef) &&
+    offsetof(OptPortRef, ptr) == offsetof(::AsdlOptPortRef, ptr)
+);
 
 static_assert(sizeof(void*) != 8 || (sizeof(ArenaList<uint8_t>) == 16 && alignof(ArenaList<uint8_t>) == 8));
 static_assert(sizeof(void*) != 8 || (sizeof(ArenaList<int32_t>) == 24 && alignof(ArenaList<int32_t>) == 8));
@@ -2145,24 +1428,10 @@ static_assert(std::is_standard_layout_v<ArenaList<uint8_t>>);
 static_assert(std::is_standard_layout_v<ArenaList<int32_t>>);
 static_assert(std::is_standard_layout_v<ArenaList<const uint8_t*>>);
 static_assert(std::is_standard_layout_v<ArenaList<Str>>);
-static_assert(sizeof(void*) != 8 || (sizeof(AsdlDiagnostic) == 56 && alignof(AsdlDiagnostic) == 8));
-static_assert(sizeof(void*) != 8 || (sizeof(AsdlParseOptions) == 16 && alignof(AsdlParseOptions) == 8));
-static_assert(sizeof(void*) != 8 || (sizeof(FlatTree) == 48 && alignof(FlatTree) == 8));
-static_assert(
-    sizeof(void*) != 8 ||
-    (offsetof(FlatTree, status) == 0 && offsetof(FlatTree, root_type) == 4 &&
-     offsetof(FlatTree, flags) == 6 && offsetof(FlatTree, root_ptr) == 8 &&
-     offsetof(FlatTree, schema) == 16 && offsetof(FlatTree, diagnostics) == 24 &&
-     offsetof(FlatTree, diagnostic_count) == 32 && offsetof(FlatTree, release) == 40)
-);
-static_assert(sizeof(void*) != 8 || (sizeof(FlatDialect) == 48 && alignof(FlatDialect) == 8));
-static_assert(sizeof(void*) != 8 || (sizeof(FlatDialectBundle) == 16 && alignof(FlatDialectBundle) == 8));
-static_assert(sizeof(void*) != 8 || (sizeof(FlatSchema) == 64 && alignof(FlatSchema) == 8));
-static_assert(
-    sizeof(void*) != 8 ||
-    (offsetof(FlatSchema, module_name) == 26 && offsetof(FlatSchema, flags) == 30 &&
-     offsetof(FlatSchema, strings) == 32)
-);
+
+static_assert(sizeof(Node) == sizeof(::AsdlNode) && alignof(Node) == alignof(::AsdlNode));
+static_assert(sizeof(SeqView) == sizeof(::AsdlSeqView) && alignof(SeqView) == alignof(::AsdlSeqView));
+static_assert(sizeof(Value) == sizeof(::AsdlValue) && alignof(Value) == alignof(::AsdlValue));
 static_assert(sizeof(void*) != 8 || (sizeof(TreeView) == 8 && alignof(TreeView) == 8));
 static_assert(sizeof(void*) != 8 || (sizeof(Tree) == 8 && alignof(Tree) == 8));
 static_assert(sizeof(void*) != 8 || (sizeof(Node) == 24 && alignof(Node) == 8));
