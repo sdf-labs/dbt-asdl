@@ -5,6 +5,13 @@ use std::process;
 
 fn main() {
     let args: Vec<String> = env::args().collect();
+    if args.len() == 3 && args[1] == "--emit-c-runtime" {
+        if let Err(err) = dbt_asdl::codegen::c::write_runtime_header(&args[2]) {
+            eprintln!("{err}");
+            process::exit(1);
+        }
+        return;
+    }
     if args.len() == 3 && args[1] == "--emit-cpp-runtime" {
         if let Err(err) = dbt_asdl::codegen::cpp::write_runtime_header(&args[2]) {
             eprintln!("{err}");
@@ -22,6 +29,7 @@ fn main() {
     if args.len() != 3 || args[1].starts_with('-') {
         eprintln!("usage: dbt-asdl INPUT.asdl OUTPUT.rs");
         eprintln!("       dbt-asdl --cpp-flat INPUT.asdl OUTPUT.hpp");
+        eprintln!("       dbt-asdl --emit-c-runtime INCLUDE_DIR");
         eprintln!("       dbt-asdl --emit-cpp-runtime INCLUDE_DIR");
         process::exit(2);
     }

@@ -37,6 +37,8 @@ mod arena;
 pub(crate) mod asdl;
 #[cfg(feature = "codegen")]
 pub(crate) mod emission;
+#[cfg(feature = "runtime")]
+pub mod ffi;
 #[cfg(feature = "codegen")]
 pub(crate) mod flat;
 #[cfg(feature = "runtime")]
@@ -65,6 +67,11 @@ pub mod schema {
 /// Target-language AST code generators.
 #[cfg(feature = "codegen")]
 pub mod codegen {
+    /// C ABI header emission for foreign-language consumers of flat ASTs.
+    pub mod c {
+        pub use crate::flat::{ASDL_H, write_c_runtime_header as write_runtime_header};
+    }
+
     /// C++ AST code generation and runtime header emission for flat AST consumers.
     pub mod cpp {
         pub use crate::flat::{

@@ -44,4 +44,28 @@ fn main() {
         .include(&include_dir)
         .file(&cpp_path)
         .compile("flat_cpp_shim");
+
+    let c_path = tests_dir.join("flat_c.c");
+    println!("cargo:rerun-if-changed={}", c_path.display());
+    println!(
+        "cargo:rerun-if-changed={}",
+        tests_dir.join("../include/dbt_asdl/asdl.h").display()
+    );
+
+    let c_include_dir = out_dir.join("c_include");
+    dbt_asdl::codegen::c::write_runtime_header(&c_include_dir)
+        .expect("failed to emit dbt_asdl/asdl.h");
+
+    let mut c_build = cc::Build::new();
+    c_build
+        .std("c11")
+        .warnings(true)
+        .extra_warnings(true)
+        .warnings_into_errors(true)
+        .include(&c_include_dir)
+        .file(&c_path);
+    if !c_build.get_compiler().is_like_msvc() {
+        c_build.flag("-Wpedantic");
+    }
+    c_build.compile("flat_c_shim");
 }
