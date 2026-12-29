@@ -200,11 +200,25 @@ unsafe impl dbt_asdl::ArenaRoot for super::arena::File<'_> {
 
 /// Marker types naming the ASDL target of [`dbt_asdl::PortRef`] and [`dbt_asdl::OptPortRef`] fields.
 pub mod port {
+    /// Number of `@stable` port target types in this schema.
+    pub const PORT_COUNT: usize = 1;
+
+    /// ASDL target type names indexed by each port marker `INDEX`.
+    pub static PORT_TYPE_NAMES: [dbt_asdl::AsdlStr; PORT_COUNT] = [
+        dbt_asdl::AsdlStr::from_static("expr"),
+    ];
+
     /// Port target marker for `expr` nodes.
     pub struct Expr;
 
+    impl Expr {
+        /// Dense slot index in [`PORT_TYPE_NAMES`] and [`PortTable`](super::PortTable).
+        pub const INDEX: usize = 0;
+    }
+
     impl dbt_asdl::PortTarget for Expr {
         const TYPE_NAME: &'static str = "expr";
+        const INDEX: usize = Self::INDEX;
     }
 }
 
@@ -360,6 +374,260 @@ pub fn freeze_stable_layout() -> String {
     writeln!(out, "    variant 1: Sub").unwrap();
     writeln!(out, "    variant 2: Eq").unwrap();
     out
+}
+
+// ------------------------------------------------------------------
+// Load-time @stable expected-layout tables and O(1) port binding
+// ------------------------------------------------------------------
+
+static EXPECTED_FIELDS_T0_C0: &[dbt_asdl::AsdlExpectedField] = &[
+    dbt_asdl::AsdlExpectedField {
+        name: dbt_asdl::AsdlStr::from_static("span"),
+        type_name: dbt_asdl::AsdlStr::from_static("span"),
+        offset: std::mem::offset_of!(super::arena::data_type::Int, span) as u16,
+        enc: dbt_asdl::FlatEnc::InlineNode as u8,
+        flags: dbt_asdl::FIELD_FLAG_ATTR,
+        elem_enc: dbt_asdl::NONE_U8,
+    },
+    dbt_asdl::AsdlExpectedField {
+        name: dbt_asdl::AsdlStr::from_static("nullable"),
+        type_name: dbt_asdl::AsdlStr::from_static("bool"),
+        offset: std::mem::offset_of!(super::arena::data_type::Int, nullable) as u16,
+        enc: dbt_asdl::FlatEnc::Bool as u8,
+        flags: dbt_asdl::FIELD_FLAG_ATTR,
+        elem_enc: dbt_asdl::NONE_U8,
+    },
+    dbt_asdl::AsdlExpectedField {
+        name: dbt_asdl::AsdlStr::from_static("unsigned"),
+        type_name: dbt_asdl::AsdlStr::from_static("bool"),
+        offset: std::mem::offset_of!(super::arena::data_type::Int, unsigned) as u16,
+        enc: dbt_asdl::FlatEnc::OptBool as u8,
+        flags: 0,
+        elem_enc: dbt_asdl::NONE_U8,
+    },
+    dbt_asdl::AsdlExpectedField {
+        name: dbt_asdl::AsdlStr::from_static("width"),
+        type_name: dbt_asdl::AsdlStr::from_static("byte"),
+        offset: std::mem::offset_of!(super::arena::data_type::Int, width) as u16,
+        enc: dbt_asdl::FlatEnc::OptByte as u8,
+        flags: 0,
+        elem_enc: dbt_asdl::NONE_U8,
+    },
+];
+
+static EXPECTED_FIELDS_T0_C1: &[dbt_asdl::AsdlExpectedField] = &[
+    dbt_asdl::AsdlExpectedField {
+        name: dbt_asdl::AsdlStr::from_static("span"),
+        type_name: dbt_asdl::AsdlStr::from_static("span"),
+        offset: std::mem::offset_of!(super::arena::data_type::Bool, span) as u16,
+        enc: dbt_asdl::FlatEnc::InlineNode as u8,
+        flags: dbt_asdl::FIELD_FLAG_ATTR,
+        elem_enc: dbt_asdl::NONE_U8,
+    },
+    dbt_asdl::AsdlExpectedField {
+        name: dbt_asdl::AsdlStr::from_static("nullable"),
+        type_name: dbt_asdl::AsdlStr::from_static("bool"),
+        offset: std::mem::offset_of!(super::arena::data_type::Bool, nullable) as u16,
+        enc: dbt_asdl::FlatEnc::Bool as u8,
+        flags: dbt_asdl::FIELD_FLAG_ATTR,
+        elem_enc: dbt_asdl::NONE_U8,
+    },
+];
+
+static EXPECTED_CTORS_T0: &[dbt_asdl::AsdlExpectedCtor] = &[
+    dbt_asdl::AsdlExpectedCtor {
+        name: dbt_asdl::AsdlStr::from_static("Int"),
+        tag: 0,
+        payload_size: std::mem::size_of::<super::arena::data_type::Int>() as u16,
+        field_count: 4,
+        fields: EXPECTED_FIELDS_T0_C0.as_ptr(),
+    },
+    dbt_asdl::AsdlExpectedCtor {
+        name: dbt_asdl::AsdlStr::from_static("Bool"),
+        tag: 1,
+        payload_size: std::mem::size_of::<super::arena::data_type::Bool>() as u16,
+        field_count: 2,
+        fields: EXPECTED_FIELDS_T0_C1.as_ptr(),
+    },
+];
+
+static EXPECTED_FIELDS_T1: &[dbt_asdl::AsdlExpectedField] = &[
+    dbt_asdl::AsdlExpectedField {
+        name: dbt_asdl::AsdlStr::from_static("when"),
+        type_name: dbt_asdl::AsdlStr::from_static("expr"),
+        offset: std::mem::offset_of!(super::arena::WhenThen<'static>, when) as u16,
+        enc: dbt_asdl::FlatEnc::Node as u8,
+        flags: 0,
+        elem_enc: dbt_asdl::NONE_U8,
+    },
+    dbt_asdl::AsdlExpectedField {
+        name: dbt_asdl::AsdlStr::from_static("then"),
+        type_name: dbt_asdl::AsdlStr::from_static("expr"),
+        offset: std::mem::offset_of!(super::arena::WhenThen<'static>, then) as u16,
+        enc: dbt_asdl::FlatEnc::Node as u8,
+        flags: 0,
+        elem_enc: dbt_asdl::NONE_U8,
+    },
+    dbt_asdl::AsdlExpectedField {
+        name: dbt_asdl::AsdlStr::from_static("op"),
+        type_name: dbt_asdl::AsdlStr::from_static("bin_op"),
+        offset: std::mem::offset_of!(super::arena::WhenThen<'static>, op) as u16,
+        enc: dbt_asdl::FlatEnc::OptSimpleSum as u8,
+        flags: 0,
+        elem_enc: dbt_asdl::NONE_U8,
+    },
+];
+
+static EXPECTED_FIELDS_T2: &[dbt_asdl::AsdlExpectedField] = &[
+    dbt_asdl::AsdlExpectedField {
+        name: dbt_asdl::AsdlStr::from_static("lineno"),
+        type_name: dbt_asdl::AsdlStr::from_static("int"),
+        offset: std::mem::offset_of!(super::shared::CodeLocation, lineno) as u16,
+        enc: dbt_asdl::FlatEnc::OptInt as u8,
+        flags: 0,
+        elem_enc: dbt_asdl::NONE_U8,
+    },
+    dbt_asdl::AsdlExpectedField {
+        name: dbt_asdl::AsdlStr::from_static("col_offset"),
+        type_name: dbt_asdl::AsdlStr::from_static("int"),
+        offset: std::mem::offset_of!(super::shared::CodeLocation, col_offset) as u16,
+        enc: dbt_asdl::FlatEnc::OptInt as u8,
+        flags: 0,
+        elem_enc: dbt_asdl::NONE_U8,
+    },
+    dbt_asdl::AsdlExpectedField {
+        name: dbt_asdl::AsdlStr::from_static("index"),
+        type_name: dbt_asdl::AsdlStr::from_static("long"),
+        offset: std::mem::offset_of!(super::shared::CodeLocation, index) as u16,
+        enc: dbt_asdl::FlatEnc::OptLong as u8,
+        flags: 0,
+        elem_enc: dbt_asdl::NONE_U8,
+    },
+];
+
+static EXPECTED_FIELDS_T3: &[dbt_asdl::AsdlExpectedField] = &[
+    dbt_asdl::AsdlExpectedField {
+        name: dbt_asdl::AsdlStr::from_static("start"),
+        type_name: dbt_asdl::AsdlStr::from_static("code_location"),
+        offset: std::mem::offset_of!(super::shared::Span, start) as u16,
+        enc: dbt_asdl::FlatEnc::InlineNode as u8,
+        flags: 0,
+        elem_enc: dbt_asdl::NONE_U8,
+    },
+    dbt_asdl::AsdlExpectedField {
+        name: dbt_asdl::AsdlStr::from_static("end"),
+        type_name: dbt_asdl::AsdlStr::from_static("code_location"),
+        offset: std::mem::offset_of!(super::shared::Span, end) as u16,
+        enc: dbt_asdl::FlatEnc::InlineNode as u8,
+        flags: 0,
+        elem_enc: dbt_asdl::NONE_U8,
+    },
+];
+
+static EXPECTED_CTORS_T4: &[dbt_asdl::AsdlExpectedCtor] = &[
+    dbt_asdl::AsdlExpectedCtor {
+        name: dbt_asdl::AsdlStr::from_static("Add"),
+        tag: 0,
+        payload_size: dbt_asdl::NONE_U16,
+        field_count: 0,
+        fields: std::ptr::null(),
+    },
+    dbt_asdl::AsdlExpectedCtor {
+        name: dbt_asdl::AsdlStr::from_static("Sub"),
+        tag: 1,
+        payload_size: dbt_asdl::NONE_U16,
+        field_count: 0,
+        fields: std::ptr::null(),
+    },
+    dbt_asdl::AsdlExpectedCtor {
+        name: dbt_asdl::AsdlStr::from_static("Eq"),
+        tag: 2,
+        payload_size: dbt_asdl::NONE_U16,
+        field_count: 0,
+        fields: std::ptr::null(),
+    },
+];
+
+/// Expected layout descriptors for `@stable` types, transitive inline products, and simple sums.
+pub static EXPECTED_TYPES: &[dbt_asdl::AsdlExpectedType] = &[
+    dbt_asdl::AsdlExpectedType {
+        name: dbt_asdl::AsdlStr::from_static("data_type"),
+        kind: dbt_asdl::FlatTypeKind::Sum as u8,
+        enc: dbt_asdl::FlatEnc::Node as u8,
+        record_size: 0,
+        record_align: 0,
+        flags: dbt_asdl::TYPE_FLAG_STABLE,
+        ctor_count: 2,
+        field_count: 0,
+        ctors: EXPECTED_CTORS_T0.as_ptr(),
+        fields: std::ptr::null(),
+    },
+    dbt_asdl::AsdlExpectedType {
+        name: dbt_asdl::AsdlStr::from_static("when_then"),
+        kind: dbt_asdl::FlatTypeKind::Product as u8,
+        enc: dbt_asdl::FlatEnc::Node as u8,
+        record_size: std::mem::size_of::<super::arena::WhenThen<'static>>() as u16,
+        record_align: std::mem::align_of::<super::arena::WhenThen<'static>>() as u8,
+        flags: dbt_asdl::TYPE_FLAG_STABLE,
+        ctor_count: 0,
+        field_count: 3,
+        ctors: std::ptr::null(),
+        fields: EXPECTED_FIELDS_T1.as_ptr(),
+    },
+    dbt_asdl::AsdlExpectedType {
+        name: dbt_asdl::AsdlStr::from_static("code_location"),
+        kind: dbt_asdl::FlatTypeKind::Product as u8,
+        enc: dbt_asdl::FlatEnc::InlineNode as u8,
+        record_size: std::mem::size_of::<super::shared::CodeLocation>() as u16,
+        record_align: std::mem::align_of::<super::shared::CodeLocation>() as u8,
+        flags: 0,
+        ctor_count: 0,
+        field_count: 3,
+        ctors: std::ptr::null(),
+        fields: EXPECTED_FIELDS_T2.as_ptr(),
+    },
+    dbt_asdl::AsdlExpectedType {
+        name: dbt_asdl::AsdlStr::from_static("span"),
+        kind: dbt_asdl::FlatTypeKind::Product as u8,
+        enc: dbt_asdl::FlatEnc::InlineNode as u8,
+        record_size: std::mem::size_of::<super::shared::Span>() as u16,
+        record_align: std::mem::align_of::<super::shared::Span>() as u8,
+        flags: 0,
+        ctor_count: 0,
+        field_count: 2,
+        ctors: std::ptr::null(),
+        fields: EXPECTED_FIELDS_T3.as_ptr(),
+    },
+    dbt_asdl::AsdlExpectedType {
+        name: dbt_asdl::AsdlStr::from_static("bin_op"),
+        kind: dbt_asdl::FlatTypeKind::SimpleSum as u8,
+        enc: dbt_asdl::FlatEnc::SimpleSum as u8,
+        record_size: 0,
+        record_align: 0,
+        flags: 0,
+        ctor_count: 3,
+        field_count: 0,
+        ctors: EXPECTED_CTORS_T4.as_ptr(),
+        fields: std::ptr::null(),
+    },
+];
+
+/// Static `@stable` subset specification for load-time schema validation and `O(1)` port binding.
+pub static STABLE_SPEC: dbt_asdl::StableSpec<{ port::PORT_COUNT }> = dbt_asdl::StableSpec {
+    abi_version: ABI_VERSION,
+    expected_types: EXPECTED_TYPES,
+    port_type_names: &port::PORT_TYPE_NAMES,
+};
+
+/// Bound port table type for this schema.
+pub type PortTable = dbt_asdl::PortTable<{ port::PORT_COUNT }>;
+
+/// Validates `schema` against [`STABLE_SPEC`] and builds an `O(1)` [`PortTable`].
+///
+/// # Safety
+/// `schema` must point to a valid [`dbt_asdl::FlatSchema`] whose pointers match its table counts.
+pub unsafe fn bind_schema(schema: &dbt_asdl::FlatSchema) -> Result<PortTable, String> {
+    unsafe { dbt_asdl::PortTable::bind(schema, &STABLE_SPEC) }
 }
 
 // ------------------------------------------------------------------

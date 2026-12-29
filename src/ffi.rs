@@ -496,6 +496,66 @@ pub struct AsdlValue {
     pub data: AsdlValueData,
 }
 
+/// Expected descriptor for one field of a `@stable` type or inline plain product.
+#[repr(C)]
+#[derive(Copy, Clone, Debug)]
+pub struct AsdlExpectedField {
+    /// Expected ASDL field name.
+    pub name: AsdlStr,
+    /// Expected ASDL target type name.
+    pub type_name: AsdlStr,
+    /// Expected byte offset inside the owning record.
+    pub offset: u16,
+    /// Expected field storage encoding (`AsdlEnc`).
+    pub enc: AsdlEnc,
+    /// Expected field flag bitmask (`ASDL_FIELD_FLAG_*`).
+    pub flags: u8,
+    /// Expected sequence element type encoding when `enc == ASDL_ENC_SEQ`, or `ASDL_NONE_U8`.
+    pub elem_enc: u8,
+}
+
+/// Expected descriptor for one constructor of a `@stable` sum or referenced simple sum.
+#[repr(C)]
+#[derive(Copy, Clone, Debug)]
+pub struct AsdlExpectedCtor {
+    /// Expected PascalCase constructor name.
+    pub name: AsdlStr,
+    /// Expected variant discriminant tag.
+    pub tag: u16,
+    /// Expected payload struct size in bytes, or `ASDL_NONE_U16` for bare or simple-sum variants.
+    pub payload_size: u16,
+    /// Expected number of fields in `fields`.
+    pub field_count: u16,
+    /// Array of `field_count` expected fields, or NULL when `field_count == 0`.
+    pub fields: *const AsdlExpectedField,
+}
+
+/// Expected descriptor for one `@stable` type, transitive inline product, or referenced simple sum.
+#[repr(C)]
+#[derive(Copy, Clone, Debug)]
+pub struct AsdlExpectedType {
+    /// Expected ASDL type name.
+    pub name: AsdlStr,
+    /// Expected type classification (`AsdlTypeKind`).
+    pub kind: AsdlTypeKind,
+    /// Expected storage encoding (`AsdlEnc`).
+    pub enc: AsdlEnc,
+    /// Expected product record size in bytes, or `0` for non-product types.
+    pub record_size: u16,
+    /// Expected product record alignment in bytes, or `0` for non-product types.
+    pub record_align: u8,
+    /// Required type flags (`ASDL_TYPE_FLAG_STABLE` for `@stable` types, or `0`).
+    pub flags: u8,
+    /// Expected constructor count for sum types, or `0` for products.
+    pub ctor_count: u16,
+    /// Expected field count for product types, or `0` for sums.
+    pub field_count: u16,
+    /// Array of `ctor_count` expected constructors, or NULL when `ctor_count == 0`.
+    pub ctors: *const AsdlExpectedCtor,
+    /// Array of `field_count` expected fields, or NULL when `field_count == 0`.
+    pub fields: *const AsdlExpectedField,
+}
+
 const _: () = {
     assert!(ASDL_RUNTIME_ABI_VERSION == RUNTIME_ABI_VERSION);
     assert!(ASDL_NONE_U16 == NONE_U16);
@@ -701,4 +761,55 @@ const _: () = {
     );
     assert!(offset_of!(AsdlDialectBundle, count) == offset_of!(FlatDialectBundle, count));
     assert!(offset_of!(AsdlDialectBundle, dialects) == offset_of!(FlatDialectBundle, dialects));
+
+    assert!(size_of::<AsdlExpectedField>() == size_of::<crate::AsdlExpectedField>());
+    assert!(align_of::<AsdlExpectedField>() == align_of::<crate::AsdlExpectedField>());
+    assert!(offset_of!(AsdlExpectedField, name) == offset_of!(crate::AsdlExpectedField, name));
+    assert!(
+        offset_of!(AsdlExpectedField, type_name) == offset_of!(crate::AsdlExpectedField, type_name)
+    );
+    assert!(offset_of!(AsdlExpectedField, offset) == offset_of!(crate::AsdlExpectedField, offset));
+    assert!(offset_of!(AsdlExpectedField, enc) == offset_of!(crate::AsdlExpectedField, enc));
+    assert!(offset_of!(AsdlExpectedField, flags) == offset_of!(crate::AsdlExpectedField, flags));
+    assert!(
+        offset_of!(AsdlExpectedField, elem_enc) == offset_of!(crate::AsdlExpectedField, elem_enc)
+    );
+
+    assert!(size_of::<AsdlExpectedCtor>() == size_of::<crate::AsdlExpectedCtor>());
+    assert!(align_of::<AsdlExpectedCtor>() == align_of::<crate::AsdlExpectedCtor>());
+    assert!(offset_of!(AsdlExpectedCtor, name) == offset_of!(crate::AsdlExpectedCtor, name));
+    assert!(offset_of!(AsdlExpectedCtor, tag) == offset_of!(crate::AsdlExpectedCtor, tag));
+    assert!(
+        offset_of!(AsdlExpectedCtor, payload_size)
+            == offset_of!(crate::AsdlExpectedCtor, payload_size)
+    );
+    assert!(
+        offset_of!(AsdlExpectedCtor, field_count)
+            == offset_of!(crate::AsdlExpectedCtor, field_count)
+    );
+    assert!(offset_of!(AsdlExpectedCtor, fields) == offset_of!(crate::AsdlExpectedCtor, fields));
+
+    assert!(size_of::<AsdlExpectedType>() == size_of::<crate::AsdlExpectedType>());
+    assert!(align_of::<AsdlExpectedType>() == align_of::<crate::AsdlExpectedType>());
+    assert!(offset_of!(AsdlExpectedType, name) == offset_of!(crate::AsdlExpectedType, name));
+    assert!(offset_of!(AsdlExpectedType, kind) == offset_of!(crate::AsdlExpectedType, kind));
+    assert!(offset_of!(AsdlExpectedType, enc) == offset_of!(crate::AsdlExpectedType, enc));
+    assert!(
+        offset_of!(AsdlExpectedType, record_size)
+            == offset_of!(crate::AsdlExpectedType, record_size)
+    );
+    assert!(
+        offset_of!(AsdlExpectedType, record_align)
+            == offset_of!(crate::AsdlExpectedType, record_align)
+    );
+    assert!(offset_of!(AsdlExpectedType, flags) == offset_of!(crate::AsdlExpectedType, flags));
+    assert!(
+        offset_of!(AsdlExpectedType, ctor_count) == offset_of!(crate::AsdlExpectedType, ctor_count)
+    );
+    assert!(
+        offset_of!(AsdlExpectedType, field_count)
+            == offset_of!(crate::AsdlExpectedType, field_count)
+    );
+    assert!(offset_of!(AsdlExpectedType, ctors) == offset_of!(crate::AsdlExpectedType, ctors));
+    assert!(offset_of!(AsdlExpectedType, fields) == offset_of!(crate::AsdlExpectedType, fields));
 };

@@ -76,7 +76,6 @@ unsafe impl dbt_asdl::ArenaRoot for super::arena::{{ root.rust_name }}<'_> {
 {% endfor %}
 {% endif %}
 {% if has_stable %}
-{% if port_targets %}
 
 // ------------------------------------------------------------------
 // Typed port target markers for @stable projection records
@@ -84,19 +83,31 @@ unsafe impl dbt_asdl::ArenaRoot for super::arena::{{ root.rust_name }}<'_> {
 
 /// Marker types naming the ASDL target of [`dbt_asdl::PortRef`] and [`dbt_asdl::OptPortRef`] fields.
 pub mod port {
-    {% for target in port_targets %}
-    {% if not loop.first %}
+    /// Number of `@stable` port target types in this schema.
+    pub const PORT_COUNT: usize = {{ port_targets | length }};
 
-    {% endif %}
+    /// ASDL target type names indexed by each port marker `INDEX`.
+    pub static PORT_TYPE_NAMES: [dbt_asdl::AsdlStr; PORT_COUNT] = [
+        {% for target in port_targets %}
+        dbt_asdl::AsdlStr::from_static("{{ target.name }}"),
+        {% endfor %}
+    ];
+    {% for target in port_targets %}
+
     /// Port target marker for `{{ target.name }}` nodes.
     pub struct {{ target.rust_name }};
 
+    impl {{ target.rust_name }} {
+        /// Dense slot index in [`PORT_TYPE_NAMES`] and [`PortTable`](super::PortTable).
+        pub const INDEX: usize = {{ target.index }};
+    }
+
     impl dbt_asdl::PortTarget for {{ target.rust_name }} {
         const TYPE_NAME: &'static str = "{{ target.name }}";
+        const INDEX: usize = Self::INDEX;
     }
     {% endfor %}
 }
-{% endif %}
 {% if stable_records %}
 
 // ------------------------------------------------------------------
@@ -299,6 +310,94 @@ pub fn freeze_stable_layout() -> String {
     {% endfor %}
     {% endfor %}
     out
+}
+
+// ------------------------------------------------------------------
+// Load-time @stable expected-layout tables and O(1) port binding
+// ------------------------------------------------------------------
+{% for et in expected_types %}
+{% if et.fields %}
+
+static {{ et.fields_static }}: &[dbt_asdl::AsdlExpectedField] = &[
+    {% for f in et.fields %}
+    dbt_asdl::AsdlExpectedField {
+        name: dbt_asdl::AsdlStr::from_static("{{ f.name }}"),
+        type_name: dbt_asdl::AsdlStr::from_static("{{ f.type_name }}"),
+        offset: std::mem::offset_of!({{ f.owner }}, {{ f.rust_field }}) as u16,
+        enc: dbt_asdl::FlatEnc::{{ f.enc }} as u8,
+        flags: {% if f.is_attr %}dbt_asdl::FIELD_FLAG_ATTR{% else %}0{% endif %},
+        elem_enc: {% if f.elem_enc %}dbt_asdl::FlatEnc::{{ f.elem_enc }} as u8{% else %}dbt_asdl::NONE_U8{% endif %},
+    },
+    {% endfor %}
+];
+{% endif %}
+{% for c in et.ctors %}
+{% if c.fields %}
+
+static {{ c.fields_static }}: &[dbt_asdl::AsdlExpectedField] = &[
+    {% for f in c.fields %}
+    dbt_asdl::AsdlExpectedField {
+        name: dbt_asdl::AsdlStr::from_static("{{ f.name }}"),
+        type_name: dbt_asdl::AsdlStr::from_static("{{ f.type_name }}"),
+        offset: std::mem::offset_of!({{ f.owner }}, {{ f.rust_field }}) as u16,
+        enc: dbt_asdl::FlatEnc::{{ f.enc }} as u8,
+        flags: {% if f.is_attr %}dbt_asdl::FIELD_FLAG_ATTR{% else %}0{% endif %},
+        elem_enc: {% if f.elem_enc %}dbt_asdl::FlatEnc::{{ f.elem_enc }} as u8{% else %}dbt_asdl::NONE_U8{% endif %},
+    },
+    {% endfor %}
+];
+{% endif %}
+{% endfor %}
+{% if et.ctors %}
+
+static {{ et.ctors_static }}: &[dbt_asdl::AsdlExpectedCtor] = &[
+    {% for c in et.ctors %}
+    dbt_asdl::AsdlExpectedCtor {
+        name: dbt_asdl::AsdlStr::from_static("{{ c.name }}"),
+        tag: {{ c.tag }},
+        payload_size: {{ c.payload_size_expr }},
+        field_count: {{ c.fields | length }},
+        fields: {% if c.fields %}{{ c.fields_static }}.as_ptr(){% else %}std::ptr::null(){% endif %},
+    },
+    {% endfor %}
+];
+{% endif %}
+{% endfor %}
+
+/// Expected layout descriptors for `@stable` types, transitive inline products, and simple sums.
+pub static EXPECTED_TYPES: &[dbt_asdl::AsdlExpectedType] = &[
+    {% for et in expected_types %}
+    dbt_asdl::AsdlExpectedType {
+        name: dbt_asdl::AsdlStr::from_static("{{ et.name }}"),
+        kind: dbt_asdl::FlatTypeKind::{{ et.kind }} as u8,
+        enc: dbt_asdl::FlatEnc::{{ et.enc }} as u8,
+        record_size: {{ et.record_size_expr }},
+        record_align: {{ et.record_align_expr }},
+        flags: {% if et.stable %}dbt_asdl::TYPE_FLAG_STABLE{% else %}0{% endif %},
+        ctor_count: {{ et.ctors | length }},
+        field_count: {{ et.fields | length }},
+        ctors: {% if et.ctors %}{{ et.ctors_static }}.as_ptr(){% else %}std::ptr::null(){% endif %},
+        fields: {% if et.fields %}{{ et.fields_static }}.as_ptr(){% else %}std::ptr::null(){% endif %},
+    },
+    {% endfor %}
+];
+
+/// Static `@stable` subset specification for load-time schema validation and `O(1)` port binding.
+pub static STABLE_SPEC: dbt_asdl::StableSpec<{ port::PORT_COUNT }> = dbt_asdl::StableSpec {
+    abi_version: ABI_VERSION,
+    expected_types: EXPECTED_TYPES,
+    port_type_names: &port::PORT_TYPE_NAMES,
+};
+
+/// Bound port table type for this schema.
+pub type PortTable = dbt_asdl::PortTable<{ port::PORT_COUNT }>;
+
+/// Validates `schema` against [`STABLE_SPEC`] and builds an `O(1)` [`PortTable`].
+///
+/// # Safety
+/// `schema` must point to a valid [`dbt_asdl::FlatSchema`] whose pointers match its table counts.
+pub unsafe fn bind_schema(schema: &dbt_asdl::FlatSchema) -> Result<PortTable, String> {
+    unsafe { dbt_asdl::PortTable::bind(schema, &STABLE_SPEC) }
 }
 {% endif %}
 

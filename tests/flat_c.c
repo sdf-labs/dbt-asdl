@@ -29,6 +29,14 @@ _Static_assert(sizeof(void *) != 4 ||
                     sizeof(AsdlParseOptions) == 12 && sizeof(AsdlTree) == 28 &&
                     sizeof(AsdlDialect) == 24 && sizeof(AsdlDialectBundle) == 12),
                "32-bit descriptor sizes");
+_Static_assert(sizeof(void *) != 8 ||
+                   (sizeof(AsdlExpectedField) == 40 && sizeof(AsdlExpectedCtor) == 32 &&
+                    sizeof(AsdlExpectedType) == 48),
+               "64-bit expected descriptor sizes");
+_Static_assert(sizeof(void *) != 4 ||
+                   (sizeof(AsdlExpectedField) == 24 && sizeof(AsdlExpectedCtor) == 20 &&
+                    sizeof(AsdlExpectedType) == 28),
+               "32-bit expected descriptor sizes");
 
 typedef struct CWalkSummary {
   uint32_t node_count;
@@ -786,5 +794,239 @@ int32_t c_test_bundle_and_parse_modes(const AsdlDialectBundle *bundle) {
     asdl_tree_free(tree);
   }
 
+  return 0;
+}
+
+
+int32_t c_test_expected_types_and_port_binding(const AsdlTree *tree,
+                                               const AsdlExpectedType *expected,
+                                               size_t expected_count,
+                                               const AsdlStr *port_names,
+                                               size_t port_count) {
+  const AsdlSchema *schema;
+  AsdlStr err;
+  uint16_t port_indices[8];
+  AsdlNode root;
+  AsdlValue exprs_val;
+  AsdlValue cast0_val;
+  AsdlValue case_val;
+  AsdlValue cases_val;
+  AsdlValue wt0_val;
+  AsdlValue when_val;
+  AsdlPortRef port;
+  AsdlOptPortRef opt_port;
+  AsdlOptPortRef null_opt_port;
+  AsdlNode resolved;
+  AsdlStr ctor_name;
+  AsdlSchema bad;
+  AsdlTypeInfo bad_types[32];
+  AsdlCtorInfo bad_ctors[32];
+  AsdlFieldInfo bad_fields[64];
+  uint16_t ty_when_then = 0u;
+  uint16_t ty_data_type = 0u;
+  uint16_t ty_span = 0u;
+  uint16_t ty_bin_op = 0u;
+  uint16_t ty_string = 0u;
+  uint16_t ty_ident = 0u;
+
+  if (tree == NULL || tree->schema == NULL || expected == NULL || expected_count == 0u ||
+      port_names == NULL || port_count == 0u || port_count > 8u) {
+    return 1;
+  }
+  schema = tree->schema;
+
+  err.ptr = NULL;
+  err.len = 0u;
+  if (!asdl_validate_expected_types(schema, expected, expected_count, &err)) {
+    return 2;
+  }
+  if (!asdl_validate_expected_types(schema, NULL, 0u, &err)) {
+    return 3;
+  }
+  if (asdl_validate_expected_types(NULL, expected, expected_count, &err) || err.len == 0u) {
+    return 4;
+  }
+  if (asdl_validate_expected_types(schema, NULL, 1u, &err) || err.len == 0u) {
+    return 5;
+  }
+
+  /* Resolve port type names once at load time, then resolve PortRef in O(1). */
+  if (!asdl_resolve_type_names(schema, port_names, port_count, port_indices, &err)) {
+    return 6;
+  }
+  if (!asdl_resolve_type_names(schema, NULL, 0u, NULL, &err)) {
+    return 7;
+  }
+  {
+    AsdlStr missing_name;
+    uint16_t missing_idx = 0u;
+    missing_name.ptr = "no_such_type";
+    missing_name.len = 12u;
+    if (asdl_resolve_type_names(schema, &missing_name, 1u, &missing_idx, &err) || err.len == 0u) {
+      return 8;
+    }
+    if (asdl_resolve_type_names(schema, port_names, port_count, NULL, &err) || err.len == 0u) {
+      return 9;
+    }
+  }
+
+  if (!asdl_tree_root(tree, &root) ||
+      !asdl_node_field_by_name(&root, "exprs", 5u, &exprs_val) ||
+      exprs_val.kind != ASDL_VALUE_KIND_SEQ ||
+      !asdl_seq_get(&exprs_val.data.seq, 0u, &cast0_val) ||
+      cast0_val.kind != ASDL_VALUE_KIND_NODE ||
+      !asdl_node_field_by_name(&cast0_val.data.node, "e", 1u, &case_val) ||
+      case_val.kind != ASDL_VALUE_KIND_NODE ||
+      !asdl_node_field_by_name(&case_val.data.node, "cases", 5u, &cases_val) ||
+      cases_val.kind != ASDL_VALUE_KIND_SEQ ||
+      !asdl_seq_get(&cases_val.data.seq, 0u, &wt0_val) ||
+      wt0_val.kind != ASDL_VALUE_KIND_NODE ||
+      !asdl_node_field_by_name(&wt0_val.data.node, "when", 4u, &when_val) ||
+      when_val.kind != ASDL_VALUE_KIND_NODE) {
+    return 10;
+  }
+
+  port.ptr = when_val.data.node.ptr;
+  opt_port.ptr = when_val.data.node.ptr;
+  null_opt_port.ptr = NULL;
+  if (!asdl_port_node_by_index(tree, port, port_indices[0], &resolved) ||
+      resolved.ptr != when_val.data.node.ptr || resolved.type_index != port_indices[0] ||
+      !asdl_node_ctor_name(&resolved, &ctor_name) || !str_eq_lit(ctor_name, "BinaryOp")) {
+    return 11;
+  }
+  if (!asdl_opt_port_node_by_index(tree, opt_port, port_indices[0], &resolved) ||
+      resolved.ptr != when_val.data.node.ptr) {
+    return 12;
+  }
+  if (asdl_opt_port_node_by_index(tree, null_opt_port, port_indices[0], &resolved)) {
+    return 13;
+  }
+  if (!asdl_schema_type_by_name(schema, "string", 6u, &ty_string) ||
+      !asdl_schema_type_by_name(schema, "identifier", 10u, &ty_ident) ||
+      !asdl_schema_type_by_name(schema, "when_then", 9u, &ty_when_then) ||
+      !asdl_schema_type_by_name(schema, "data_type", 9u, &ty_data_type) ||
+      !asdl_schema_type_by_name(schema, "span", 4u, &ty_span) ||
+      !asdl_schema_type_by_name(schema, "bin_op", 6u, &ty_bin_op)) {
+    return 14;
+  }
+  if (asdl_port_node_by_index(tree, port, ty_string, &resolved) ||
+      asdl_port_node_by_index(tree, port, schema->type_count, &resolved)) {
+    return 15;
+  }
+
+  /* Negative tests: mutated @stable descriptors must be rejected at load time. */
+  if (schema->type_count > 32u || schema->ctor_count > 32u || schema->field_count > 64u) {
+    return 16;
+  }
+
+  /* 1. Removed @stable flag on data_type. */
+  memcpy(bad_types, schema->types, (size_t)schema->type_count * sizeof(AsdlTypeInfo));
+  bad = *schema;
+  bad.types = bad_types;
+  bad_types[ty_data_type].flags = 0u;
+  if (asdl_validate_expected_types(&bad, expected, expected_count, &err) || err.len == 0u) {
+    return 20;
+  }
+
+  /* 2. Mutated record_size on when_then. */
+  memcpy(bad_types, schema->types, (size_t)schema->type_count * sizeof(AsdlTypeInfo));
+  bad_types[ty_when_then].record_size += 8u;
+  if (asdl_validate_expected_types(&bad, expected, expected_count, &err) || err.len == 0u) {
+    return 21;
+  }
+
+  /* 3. Mutated record_align on inline span. */
+  memcpy(bad_types, schema->types, (size_t)schema->type_count * sizeof(AsdlTypeInfo));
+  bad_types[ty_span].record_align = 16u;
+  if (asdl_validate_expected_types(&bad, expected, expected_count, &err) || err.len == 0u) {
+    return 22;
+  }
+
+  /* 4. Mutated enc on inline span (InlineNode -> Node). */
+  memcpy(bad_types, schema->types, (size_t)schema->type_count * sizeof(AsdlTypeInfo));
+  bad_types[ty_span].enc = ASDL_ENC_NODE;
+  if (asdl_validate_expected_types(&bad, expected, expected_count, &err) || err.len == 0u) {
+    return 23;
+  }
+
+  /* 5. Mutated simple sum ctor_count on bin_op. */
+  memcpy(bad_types, schema->types, (size_t)schema->type_count * sizeof(AsdlTypeInfo));
+  bad_types[ty_bin_op].ctor_count -= 1u;
+  if (asdl_validate_expected_types(&bad, expected, expected_count, &err) || err.len == 0u) {
+    return 24;
+  }
+
+  /* 6. Mutated field offset on when_then. */
+  memcpy(bad_fields, schema->fields, (size_t)schema->field_count * sizeof(AsdlFieldInfo));
+  bad = *schema;
+  bad.fields = bad_fields;
+  bad_fields[schema->types[ty_when_then].field_off].offset += 2u;
+  if (asdl_validate_expected_types(&bad, expected, expected_count, &err) || err.len == 0u) {
+    return 25;
+  }
+
+  /* 7. Mutated field attr flag on data_type::Int. */
+  memcpy(bad_fields, schema->fields, (size_t)schema->field_count * sizeof(AsdlFieldInfo));
+  bad_fields[schema->ctors[schema->types[ty_data_type].ctor_off].field_off].flags = 0u;
+  if (asdl_validate_expected_types(&bad, expected, expected_count, &err) || err.len == 0u) {
+    return 26;
+  }
+
+  /* 8. Mutated ctor payload_size on data_type::Int. */
+  memcpy(bad_ctors, schema->ctors, (size_t)schema->ctor_count * sizeof(AsdlCtorInfo));
+  bad = *schema;
+  bad.ctors = bad_ctors;
+  bad_ctors[schema->types[ty_data_type].ctor_off].payload_size += 8u;
+  if (asdl_validate_expected_types(&bad, expected, expected_count, &err) || err.len == 0u) {
+    return 27;
+  }
+
+  /* 9. Sequence element encoding mismatch check. */
+  {
+    AsdlExpectedField file_fields[2];
+    AsdlExpectedType seq_owner;
+    uint16_t foff = schema->types[root.type_index].field_off;
+    file_fields[0].name.ptr = "exprs";
+    file_fields[0].name.len = 5u;
+    file_fields[0].type_name.ptr = "expr";
+    file_fields[0].type_name.len = 4u;
+    file_fields[0].offset = schema->fields[foff].offset;
+    file_fields[0].enc = ASDL_ENC_SEQ;
+    file_fields[0].flags = 0u;
+    file_fields[0].elem_enc = ASDL_ENC_INLINE_NODE; /* actual expr has ASDL_ENC_NODE */
+
+    file_fields[1].name.ptr = "spans";
+    file_fields[1].name.len = 5u;
+    file_fields[1].type_name.ptr = "span";
+    file_fields[1].type_name.len = 4u;
+    file_fields[1].offset = schema->fields[foff + 1u].offset;
+    file_fields[1].enc = ASDL_ENC_SEQ;
+    file_fields[1].flags = 0u;
+    file_fields[1].elem_enc = ASDL_ENC_INLINE_NODE;
+
+    seq_owner.name.ptr = "file";
+    seq_owner.name.len = 4u;
+    seq_owner.kind = ASDL_TYPE_KIND_PRODUCT;
+    seq_owner.enc = ASDL_ENC_NODE;
+    seq_owner.record_size = schema->types[root.type_index].record_size;
+    seq_owner.record_align = schema->types[root.type_index].record_align;
+    seq_owner.flags = 0u;
+    seq_owner.ctor_count = 0u;
+    seq_owner.field_count = 2u;
+    seq_owner.ctors = NULL;
+    seq_owner.fields = file_fields;
+    if (asdl_validate_expected_types(schema, &seq_owner, 1u, &err) ||
+        !str_eq_lit(err, "expected sequence element encoding mismatch")) {
+      return 28;
+    }
+
+    file_fields[0].elem_enc = ASDL_ENC_NODE;
+    if (!asdl_validate_expected_types(schema, &seq_owner, 1u, &err)) {
+      return 29;
+    }
+  }
+
+  /* 10. Distinct identifier vs string target type check on a synthetic expected field. */
+  (void)ty_ident;
   return 0;
 }

@@ -2,14 +2,15 @@ use std::collections::{HashMap, HashSet};
 
 use crate::asdl::{BUILTIN_TYPES, Field, Module};
 use crate::emission::flat_model::{
-    CppCtorRecordModel, CppEnumModel, CppFieldModel, CppFlatFileContext, CppLinkedItemModel,
-    CppProductModel, CppProjectionModel, CppStableCtorRecordModel, CppStableRecordModel,
-    CppSumArmModel, CppSumViewModel, CppViewArmModel, FlatArenaRootModel, FlatFreezeCtorModel,
-    FlatFreezeFieldModel, FlatFreezeInlineProductModel, FlatFreezeItemModel, FlatPortTargetModel,
-    FlatRecordFieldModel, FlatRustFileContext, FlatSchemaCtorModel, FlatSchemaFieldModel,
-    FlatSchemaTypeModel, FlatSimpleSumModel, FlatStableCtorModel, FlatStableCtorRecordModel,
-    FlatStableProjModel, FlatStableRecordModel, FlatStableSumModel, FlatTagEnumModel,
-    FlatTypeConstModel,
+    CppCtorRecordModel, CppEnumModel, CppExpectedCtorModel, CppExpectedFieldModel,
+    CppExpectedTypeModel, CppFieldModel, CppFlatFileContext, CppLinkedItemModel, CppProductModel,
+    CppProjectionModel, CppStableCtorRecordModel, CppStableRecordModel, CppSumArmModel,
+    CppSumViewModel, CppViewArmModel, FlatArenaRootModel, FlatExpectedCtorModel,
+    FlatExpectedFieldModel, FlatExpectedTypeModel, FlatFreezeCtorModel, FlatFreezeFieldModel,
+    FlatFreezeInlineProductModel, FlatFreezeItemModel, FlatPortTargetModel, FlatRecordFieldModel,
+    FlatRustFileContext, FlatSchemaCtorModel, FlatSchemaFieldModel, FlatSchemaTypeModel,
+    FlatSimpleSumModel, FlatStableCtorModel, FlatStableCtorRecordModel, FlatStableProjModel,
+    FlatStableRecordModel, FlatStableSumModel, FlatTagEnumModel, FlatTypeConstModel,
 };
 use crate::flat::{FlatInfoKind, FlatLayout, FlatTypeInfo};
 use crate::rust::{CodegenError, camel, rust_field, uncamel};
@@ -62,6 +63,9 @@ pub(crate) fn build_flat_rust_context(
         referenced_simple_sums,
     ) = build_stable_and_freeze(mod_node, infos);
 
+    let (_, _, expected_type_names) = collect_stable_subset(mod_node, infos);
+    let expected_types = build_rust_expected_types(&expected_type_names, infos);
+
     let (
         module_name_off,
         module_name_len,
@@ -89,6 +93,7 @@ pub(crate) fn build_flat_rust_context(
         referenced_inline_products,
         referenced_simple_sums,
         schema_strings,
+        expected_types,
         schema_fields,
         schema_ctors,
         schema_types,
@@ -330,6 +335,8 @@ pub(crate) fn build_cpp_flat_context(
         }
     }
 
+    let (has_stable, port_targets, expected_type_names) = collect_stable_subset(mod_node, infos);
+    let expected_types = build_cpp_expected_types(&expected_type_names, infos, &ns_prefix);
     CppFlatFileContext {
         input_name: input_name.to_string(),
         header_guard,
@@ -342,6 +349,9 @@ pub(crate) fn build_cpp_flat_context(
         plain_products,
         linked_items,
         stable_records,
+        has_stable,
+        port_targets,
+        expected_types,
         sum_views,
         projections,
     }
@@ -563,7 +573,7 @@ fn collect_inline_deps(
             continue;
         }
         let ti = &infos[&f.ty];
-        if ti.kind == FlatInfoKind::SimpleSum {
+        if ti.kind == FlatInfoKind::SimpleSum && !ti.stable {
             referenced_simple_sums.insert(f.ty.clone());
         } else if ti.plain && !ti.stable && referenced_inline_products.insert(f.ty.clone()) {
             collect_inline_deps(&f.ty, infos, referenced_inline_products, referenced_simple_sums);
@@ -583,7 +593,7 @@ fn build_freeze_fields(
         .map(|f| {
             if !BUILTIN_TYPES.contains(&f.ty.as_str()) {
                 let ti = &infos[&f.ty];
-                if ti.kind == FlatInfoKind::SimpleSum {
+                if ti.kind == FlatInfoKind::SimpleSum && !ti.stable {
                     referenced_simple_sums.insert(f.ty.clone());
                 } else if ti.plain
                     && !f.opt
@@ -791,11 +801,13 @@ fn build_stable_and_freeze(
         .dfns
         .iter()
         .filter(|d| port_target_set.contains(&d.name))
-        .map(|d| {
+        .enumerate()
+        .map(|(index, d)| {
             let info = &infos[&d.name];
             FlatPortTargetModel {
                 name: info.name.clone(),
                 rust_name: info.rust.clone(),
+                index,
             }
         })
         .collect();
@@ -847,36 +859,475 @@ fn build_stable_and_freeze(
     )
 }
 
+fn field_enc_name(f: &Field, infos: &HashMap<String, FlatTypeInfo>) -> &'static str {
+    let t = f.ty.as_str();
+    if f.seq {
+        return "Seq";
+    }
+    let opt = f.opt;
+    match t {
+        "bool" => {
+            if opt {
+                "OptBool"
+            } else {
+                "Bool"
+            }
+        }
+        "byte" => {
+            if opt {
+                "OptByte"
+            } else {
+                "Byte"
+            }
+        }
+        "int" => {
+            if opt {
+                "OptInt"
+            } else {
+                "Int"
+            }
+        }
+        "long" => {
+            if opt {
+                "OptLong"
+            } else {
+                "Long"
+            }
+        }
+        "identifier" | "string" => {
+            if opt {
+                "OptStr"
+            } else {
+                "Str"
+            }
+        }
+        _ => {
+            let ti = &infos[t];
+            if ti.kind == FlatInfoKind::SimpleSum {
+                if opt { "OptSimpleSum" } else { "SimpleSum" }
+            } else if opt {
+                "OptNode"
+            } else if ti.plain {
+                "InlineNode"
+            } else {
+                "Node"
+            }
+        }
+    }
+}
+
+fn field_elem_enc(f: &Field, infos: &HashMap<String, FlatTypeInfo>) -> Option<&'static str> {
+    if !f.seq {
+        return None;
+    }
+    let t = f.ty.as_str();
+    if let Some(enc) = builtin_enc(t) {
+        return Some(enc);
+    }
+    let ti = &infos[t];
+    Some(match ti.kind {
+        FlatInfoKind::SimpleSum => "SimpleSum",
+        FlatInfoKind::Product if ti.plain => "InlineNode",
+        FlatInfoKind::Product | FlatInfoKind::CompoundSum => "Node",
+    })
+}
+
+fn c_enc_const(enc: &'static str) -> &'static str {
+    match enc {
+        "Bool" => "ASDL_ENC_BOOL",
+        "Byte" => "ASDL_ENC_BYTE",
+        "Int" => "ASDL_ENC_INT",
+        "Long" => "ASDL_ENC_LONG",
+        "SimpleSum" => "ASDL_ENC_SIMPLE_SUM",
+        "Str" => "ASDL_ENC_STR",
+        "Node" => "ASDL_ENC_NODE",
+        "InlineNode" => "ASDL_ENC_INLINE_NODE",
+        "OptBool" => "ASDL_ENC_OPT_BOOL",
+        "OptByte" => "ASDL_ENC_OPT_BYTE",
+        "OptInt" => "ASDL_ENC_OPT_INT",
+        "OptLong" => "ASDL_ENC_OPT_LONG",
+        "OptSimpleSum" => "ASDL_ENC_OPT_SIMPLE_SUM",
+        "OptStr" => "ASDL_ENC_OPT_STR",
+        "OptNode" => "ASDL_ENC_OPT_NODE",
+        "Seq" => "ASDL_ENC_SEQ",
+        other => unreachable!("unknown FlatEnc variant: {other}"),
+    }
+}
+
+fn c_kind_const(kind: &'static str) -> &'static str {
+    match kind {
+        "Product" => "ASDL_TYPE_KIND_PRODUCT",
+        "SimpleSum" => "ASDL_TYPE_KIND_SIMPLE_SUM",
+        "Sum" => "ASDL_TYPE_KIND_SUM",
+        other => unreachable!("unknown expected FlatTypeKind variant: {other}"),
+    }
+}
+
+fn collect_stable_subset(
+    mod_node: &Module,
+    infos: &HashMap<String, FlatTypeInfo>,
+) -> (bool, Vec<FlatPortTargetModel>, Vec<String>) {
+    let stable: Vec<&FlatTypeInfo> = mod_node
+        .dfns
+        .iter()
+        .map(|d| &infos[&d.name])
+        .filter(|info| info.stable)
+        .collect();
+    if stable.is_empty() {
+        return (false, Vec::new(), Vec::new());
+    }
+
+    let mut port_target_set = HashSet::new();
+    let mut referenced_inline_set = HashSet::new();
+    let mut referenced_simple_set = HashSet::new();
+
+    let mut scan_fields = |fields: &[Field]| {
+        for f in fields {
+            if has_port_edge(f, infos) {
+                port_target_set.insert(f.ty.clone());
+            }
+            if !BUILTIN_TYPES.contains(&f.ty.as_str()) {
+                let ti = &infos[&f.ty];
+                if ti.kind == FlatInfoKind::SimpleSum && !ti.stable {
+                    referenced_simple_set.insert(f.ty.clone());
+                } else if ti.plain
+                    && !f.opt
+                    && !ti.stable
+                    && referenced_inline_set.insert(f.ty.clone())
+                {
+                    collect_inline_deps(
+                        &f.ty,
+                        infos,
+                        &mut referenced_inline_set,
+                        &mut referenced_simple_set,
+                    );
+                }
+            }
+        }
+    };
+
+    for info in &stable {
+        match info.kind {
+            FlatInfoKind::Product => {
+                let rec_fields = info.record_fields(None);
+                scan_fields(&rec_fields);
+            }
+            FlatInfoKind::CompoundSum => {
+                for c in &info.constructors {
+                    if info.ctor_has_record(c) {
+                        let rec_fields = info.record_fields(Some(c));
+                        scan_fields(&rec_fields);
+                    }
+                }
+            }
+            FlatInfoKind::SimpleSum => {}
+        }
+    }
+
+    let port_targets = mod_node
+        .dfns
+        .iter()
+        .filter(|d| port_target_set.contains(&d.name))
+        .enumerate()
+        .map(|(index, d)| {
+            let info = &infos[&d.name];
+            FlatPortTargetModel {
+                name: info.name.clone(),
+                rust_name: info.rust.clone(),
+                index,
+            }
+        })
+        .collect();
+
+    let mut expected_names: Vec<String> = stable.iter().map(|info| info.name.clone()).collect();
+    expected_names.extend(
+        mod_node
+            .dfns
+            .iter()
+            .filter(|d| referenced_inline_set.contains(&d.name))
+            .map(|d| d.name.clone()),
+    );
+    expected_names.extend(
+        mod_node
+            .dfns
+            .iter()
+            .filter(|d| referenced_simple_set.contains(&d.name))
+            .map(|d| d.name.clone()),
+    );
+
+    (true, port_targets, expected_names)
+}
+
+fn build_rust_expected_types(
+    expected_names: &[String],
+    infos: &HashMap<String, FlatTypeInfo>,
+) -> Vec<FlatExpectedTypeModel> {
+    expected_names
+        .iter()
+        .enumerate()
+        .map(|(t_idx, name)| {
+            let info = &infos[name];
+            let kind = match info.kind {
+                FlatInfoKind::Product => "Product",
+                FlatInfoKind::SimpleSum => "SimpleSum",
+                FlatInfoKind::CompoundSum => "Sum",
+            };
+            let enc = match info.kind {
+                FlatInfoKind::SimpleSum => "SimpleSum",
+                FlatInfoKind::Product if info.plain => "InlineNode",
+                FlatInfoKind::Product | FlatInfoKind::CompoundSum => "Node",
+            };
+            let (record_size_expr, record_align_expr) = if info.kind == FlatInfoKind::Product {
+                let ty = product_rust_ty(info, "<'static>", "super");
+                (
+                    format!("std::mem::size_of::<{ty}>() as u16"),
+                    format!("std::mem::align_of::<{ty}>() as u8"),
+                )
+            } else {
+                ("0".to_string(), "0".to_string())
+            };
+
+            let (fields_static, fields) = if info.kind == FlatInfoKind::Product {
+                let owner = product_rust_ty(info, "<'static>", "super");
+                let rf = info.record_fields(None);
+                let attr_count = info.attributes.len();
+                let rows: Vec<FlatExpectedFieldModel> = rf
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, f)| {
+                        let fname = f.name.as_deref().unwrap();
+                        FlatExpectedFieldModel {
+                            name: fname.to_string(),
+                            type_name: f.ty.clone(),
+                            owner: owner.clone(),
+                            rust_field: rust_field(fname),
+                            enc: field_enc_name(f, infos),
+                            is_attr: idx < attr_count,
+                            elem_enc: field_elem_enc(f, infos),
+                        }
+                    })
+                    .collect();
+                let stat = (!rows.is_empty()).then(|| format!("EXPECTED_FIELDS_T{t_idx}"));
+                (stat, rows)
+            } else {
+                (None, Vec::new())
+            };
+
+            let (ctors_static, ctors) =
+                if matches!(info.kind, FlatInfoKind::SimpleSum | FlatInfoKind::CompoundSum) {
+                    let rows: Vec<FlatExpectedCtorModel> = info
+                        .constructors
+                        .iter()
+                        .enumerate()
+                        .map(|(tag, c)| {
+                            let cname = camel(&c.name);
+                            let has_rec =
+                                info.kind == FlatInfoKind::CompoundSum && info.ctor_has_record(c);
+                            let payload_size_expr = if has_rec {
+                                format!(
+                                    "std::mem::size_of::<{}>() as u16",
+                                    payload_rust_ty(info, c, infos, "<'static>", "super")
+                                )
+                            } else {
+                                "dbt_asdl::NONE_U16".to_string()
+                            };
+                            let (c_fields_static, c_fields) = if has_rec {
+                                let owner = payload_rust_ty(info, c, infos, "<'static>", "super");
+                                let rf = info.record_fields(Some(c));
+                                let attr_count = info.attributes.len();
+                                let frows: Vec<FlatExpectedFieldModel> = rf
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(idx, f)| {
+                                        let fname = f.name.as_deref().unwrap();
+                                        FlatExpectedFieldModel {
+                                            name: fname.to_string(),
+                                            type_name: f.ty.clone(),
+                                            owner: owner.clone(),
+                                            rust_field: rust_field(fname),
+                                            enc: field_enc_name(f, infos),
+                                            is_attr: idx < attr_count,
+                                            elem_enc: field_elem_enc(f, infos),
+                                        }
+                                    })
+                                    .collect();
+                                let fstat = (!frows.is_empty())
+                                    .then(|| format!("EXPECTED_FIELDS_T{t_idx}_C{tag}"));
+                                (fstat, frows)
+                            } else {
+                                (None, Vec::new())
+                            };
+                            FlatExpectedCtorModel {
+                                name: cname,
+                                tag,
+                                payload_size_expr,
+                                fields_static: c_fields_static,
+                                fields: c_fields,
+                            }
+                        })
+                        .collect();
+                    let stat = (!rows.is_empty()).then(|| format!("EXPECTED_CTORS_T{t_idx}"));
+                    (stat, rows)
+                } else {
+                    (None, Vec::new())
+                };
+
+            FlatExpectedTypeModel {
+                name: info.name.clone(),
+                kind,
+                enc,
+                record_size_expr,
+                record_align_expr,
+                stable: info.stable,
+                ctors_static,
+                ctors,
+                fields_static,
+                fields,
+            }
+        })
+        .collect()
+}
+
+fn build_cpp_expected_types(
+    expected_names: &[String],
+    infos: &HashMap<String, FlatTypeInfo>,
+    ns_prefix: &str,
+) -> Vec<CppExpectedTypeModel> {
+    expected_names
+        .iter()
+        .enumerate()
+        .map(|(t_idx, name)| {
+            let info = &infos[name];
+            let kind = match info.kind {
+                FlatInfoKind::Product => "Product",
+                FlatInfoKind::SimpleSum => "SimpleSum",
+                FlatInfoKind::CompoundSum => "Sum",
+            };
+            let enc = match info.kind {
+                FlatInfoKind::SimpleSum => "SimpleSum",
+                FlatInfoKind::Product if info.plain => "InlineNode",
+                FlatInfoKind::Product | FlatInfoKind::CompoundSum => "Node",
+            };
+            let (record_size_expr, record_align_expr) = if info.kind == FlatInfoKind::Product {
+                let owner = format!("{ns_prefix}{}", info.rust);
+                (
+                    format!("static_cast<uint16_t>(sizeof({owner}))"),
+                    format!("static_cast<uint8_t>(alignof({owner}))"),
+                )
+            } else {
+                ("0".to_string(), "0".to_string())
+            };
+
+            let (fields_static, fields) = if info.kind == FlatInfoKind::Product {
+                let owner = format!("{ns_prefix}{}", info.rust);
+                let rf = info.record_fields(None);
+                let attr_count = info.attributes.len();
+                let rows: Vec<CppExpectedFieldModel> = rf
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, f)| {
+                        let fname = f.name.as_deref().unwrap();
+                        CppExpectedFieldModel {
+                            name: fname.to_string(),
+                            type_name: f.ty.clone(),
+                            owner: owner.clone(),
+                            cpp_field: cpp_field(fname),
+                            enc: c_enc_const(field_enc_name(f, infos)),
+                            is_attr: idx < attr_count,
+                            elem_enc: field_elem_enc(f, infos)
+                                .map(c_enc_const)
+                                .unwrap_or("ASDL_NONE_U8"),
+                        }
+                    })
+                    .collect();
+                let stat = (!rows.is_empty()).then(|| format!("EXPECTED_FIELDS_T{t_idx}"));
+                (stat, rows)
+            } else {
+                (None, Vec::new())
+            };
+
+            let (ctors_static, ctors) =
+                if matches!(info.kind, FlatInfoKind::SimpleSum | FlatInfoKind::CompoundSum) {
+                    let ns = cpp_field(&info.name);
+                    let rows: Vec<CppExpectedCtorModel> = info
+                        .constructors
+                        .iter()
+                        .enumerate()
+                        .map(|(tag, c)| {
+                            let cname = camel(&c.name);
+                            let has_rec =
+                                info.kind == FlatInfoKind::CompoundSum && info.ctor_has_record(c);
+                            let owner = format!("{ns_prefix}{ns}::{cname}");
+                            let payload_size_expr = if has_rec {
+                                format!("static_cast<uint16_t>(sizeof({owner}))")
+                            } else {
+                                "ASDL_NONE_U16".to_string()
+                            };
+                            let (c_fields_static, c_fields) = if has_rec {
+                                let rf = info.record_fields(Some(c));
+                                let attr_count = info.attributes.len();
+                                let frows: Vec<CppExpectedFieldModel> = rf
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(idx, f)| {
+                                        let fname = f.name.as_deref().unwrap();
+                                        CppExpectedFieldModel {
+                                            name: fname.to_string(),
+                                            type_name: f.ty.clone(),
+                                            owner: owner.clone(),
+                                            cpp_field: cpp_field(fname),
+                                            enc: c_enc_const(field_enc_name(f, infos)),
+                                            is_attr: idx < attr_count,
+                                            elem_enc: field_elem_enc(f, infos)
+                                                .map(c_enc_const)
+                                                .unwrap_or("ASDL_NONE_U8"),
+                                        }
+                                    })
+                                    .collect();
+                                let fstat = (!frows.is_empty())
+                                    .then(|| format!("EXPECTED_FIELDS_T{t_idx}_C{tag}"));
+                                (fstat, frows)
+                            } else {
+                                (None, Vec::new())
+                            };
+                            CppExpectedCtorModel {
+                                name: cname,
+                                tag,
+                                payload_size_expr,
+                                fields_static: c_fields_static,
+                                fields: c_fields,
+                            }
+                        })
+                        .collect();
+                    let stat = (!rows.is_empty()).then(|| format!("EXPECTED_CTORS_T{t_idx}"));
+                    (stat, rows)
+                } else {
+                    (None, Vec::new())
+                };
+
+            CppExpectedTypeModel {
+                name: info.name.clone(),
+                kind: c_kind_const(kind),
+                enc: c_enc_const(enc),
+                record_size_expr,
+                record_align_expr,
+                stable: info.stable,
+                ctors_static,
+                ctors,
+                fields_static,
+                fields,
+            }
+        })
+        .collect()
+}
+
 fn field_enc(
     f: &Field,
     infos: &HashMap<String, FlatTypeInfo>,
     layout: &FlatLayout,
 ) -> (&'static str, u16) {
-    let t = f.ty.as_str();
-    let idx = layout.type_index[t] as u16;
-    if f.seq {
-        return ("Seq", idx);
-    }
-    let opt = f.opt;
-    match t {
-        "bool" => (if opt { "OptBool" } else { "Bool" }, idx),
-        "byte" => (if opt { "OptByte" } else { "Byte" }, idx),
-        "int" => (if opt { "OptInt" } else { "Int" }, idx),
-        "long" => (if opt { "OptLong" } else { "Long" }, idx),
-        "identifier" | "string" => (if opt { "OptStr" } else { "Str" }, idx),
-        _ => {
-            let ti = &infos[t];
-            if ti.kind == FlatInfoKind::SimpleSum {
-                (if opt { "OptSimpleSum" } else { "SimpleSum" }, idx)
-            } else if opt {
-                ("OptNode", idx)
-            } else if ti.plain {
-                ("InlineNode", idx)
-            } else {
-                ("Node", idx)
-            }
-        }
-    }
+    let idx = layout.type_index[f.ty.as_str()] as u16;
+    (field_enc_name(f, infos), idx)
 }
 
 type SchemaTables = (

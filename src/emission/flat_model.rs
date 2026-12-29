@@ -18,6 +18,7 @@ pub(crate) struct FlatRustFileContext {
     pub(crate) referenced_inline_products: Vec<FlatFreezeInlineProductModel>,
     pub(crate) referenced_simple_sums: Vec<FlatSimpleSumModel>,
     pub(crate) schema_strings: String,
+    pub(crate) expected_types: Vec<FlatExpectedTypeModel>,
     pub(crate) schema_fields: Vec<FlatSchemaFieldModel>,
     pub(crate) schema_ctors: Vec<FlatSchemaCtorModel>,
     pub(crate) schema_types: Vec<FlatSchemaTypeModel>,
@@ -42,6 +43,7 @@ pub(crate) struct FlatArenaRootModel {
 pub(crate) struct FlatPortTargetModel {
     pub(crate) name: String,
     pub(crate) rust_name: String,
+    pub(crate) index: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -147,6 +149,40 @@ pub(crate) struct FlatSimpleSumModel {
 }
 
 #[derive(Debug, Serialize)]
+pub(crate) struct FlatExpectedFieldModel {
+    pub(crate) name: String,
+    pub(crate) type_name: String,
+    pub(crate) owner: String,
+    pub(crate) rust_field: String,
+    pub(crate) enc: &'static str,
+    pub(crate) is_attr: bool,
+    pub(crate) elem_enc: Option<&'static str>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct FlatExpectedCtorModel {
+    pub(crate) name: String,
+    pub(crate) tag: usize,
+    pub(crate) payload_size_expr: String,
+    pub(crate) fields_static: Option<String>,
+    pub(crate) fields: Vec<FlatExpectedFieldModel>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct FlatExpectedTypeModel {
+    pub(crate) name: String,
+    pub(crate) kind: &'static str,
+    pub(crate) enc: &'static str,
+    pub(crate) record_size_expr: String,
+    pub(crate) record_align_expr: String,
+    pub(crate) stable: bool,
+    pub(crate) ctors_static: Option<String>,
+    pub(crate) ctors: Vec<FlatExpectedCtorModel>,
+    pub(crate) fields_static: Option<String>,
+    pub(crate) fields: Vec<FlatExpectedFieldModel>,
+}
+
+#[derive(Debug, Serialize)]
 pub(crate) struct FlatSchemaFieldModel {
     pub(crate) name_off: u16,
     pub(crate) name_len: u16,
@@ -202,6 +238,9 @@ pub(crate) struct CppFlatFileContext {
     pub(crate) plain_products: Vec<CppProductModel>,
     pub(crate) linked_items: Vec<CppLinkedItemModel>,
     pub(crate) stable_records: Vec<CppStableRecordModel>,
+    pub(crate) has_stable: bool,
+    pub(crate) port_targets: Vec<FlatPortTargetModel>,
+    pub(crate) expected_types: Vec<CppExpectedTypeModel>,
     pub(crate) sum_views: Vec<CppSumViewModel>,
     pub(crate) projections: Vec<CppProjectionModel>,
 }
@@ -316,4 +355,38 @@ pub(crate) enum CppProjectionModel {
         upper_name: String,
         stable: bool,
     },
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct CppExpectedFieldModel {
+    pub(crate) name: String,
+    pub(crate) type_name: String,
+    pub(crate) owner: String,
+    pub(crate) cpp_field: String,
+    pub(crate) enc: &'static str,
+    pub(crate) is_attr: bool,
+    pub(crate) elem_enc: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct CppExpectedCtorModel {
+    pub(crate) name: String,
+    pub(crate) tag: usize,
+    pub(crate) payload_size_expr: String,
+    pub(crate) fields_static: Option<String>,
+    pub(crate) fields: Vec<CppExpectedFieldModel>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct CppExpectedTypeModel {
+    pub(crate) name: String,
+    pub(crate) kind: &'static str,
+    pub(crate) enc: &'static str,
+    pub(crate) record_size_expr: String,
+    pub(crate) record_align_expr: String,
+    pub(crate) stable: bool,
+    pub(crate) ctors_static: Option<String>,
+    pub(crate) ctors: Vec<CppExpectedCtorModel>,
+    pub(crate) fields_static: Option<String>,
+    pub(crate) fields: Vec<CppExpectedFieldModel>,
 }

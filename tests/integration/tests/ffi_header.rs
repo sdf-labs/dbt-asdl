@@ -88,10 +88,15 @@ fn header_declares_core_types_and_inline_helpers() {
         "AsdlNodeRecord",
         "AsdlSeqView",
         "AsdlValue",
+        "AsdlExpectedField",
+        "AsdlExpectedCtor",
+        "AsdlExpectedType",
         "asdl_tree_free(",
         "asdl_tree_root(",
         "asdl_bundle_lookup(",
         "asdl_validate_schema(",
+        "asdl_validate_expected_types(",
+        "asdl_resolve_type_names(",
         "asdl_schema_resolve_name(",
         "asdl_schema_module_name(",
         "asdl_schema_type_by_name(",
@@ -108,6 +113,8 @@ fn header_declares_core_types_and_inline_helpers() {
         "asdl_seq_get(",
         "asdl_port_node(",
         "asdl_opt_port_node(",
+        "asdl_port_node_by_index(",
+        "asdl_opt_port_node_by_index(",
     ] {
         assert!(header.contains(symbol), "asdl.h does not contain `{symbol}`");
     }

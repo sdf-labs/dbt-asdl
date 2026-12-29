@@ -828,6 +828,108 @@ typedef struct AsdlValue {
 } AsdlValue;
 
 /*
+ Expected descriptor for one field of a `@stable` type or inline plain product.
+ */
+typedef struct AsdlExpectedField {
+  /*
+   Expected ASDL field name.
+   */
+  struct AsdlStr name;
+  /*
+   Expected ASDL target type name.
+   */
+  struct AsdlStr type_name;
+  /*
+   Expected byte offset inside the owning record.
+   */
+  uint16_t offset;
+  /*
+   Expected field storage encoding (`AsdlEnc`).
+   */
+  AsdlEnc enc;
+  /*
+   Expected field flag bitmask (`ASDL_FIELD_FLAG_*`).
+   */
+  uint8_t flags;
+  /*
+   Expected sequence element type encoding when `enc == ASDL_ENC_SEQ`, or `ASDL_NONE_U8`.
+   */
+  uint8_t elem_enc;
+} AsdlExpectedField;
+
+/*
+ Expected descriptor for one constructor of a `@stable` sum or referenced simple sum.
+ */
+typedef struct AsdlExpectedCtor {
+  /*
+   Expected PascalCase constructor name.
+   */
+  struct AsdlStr name;
+  /*
+   Expected variant discriminant tag.
+   */
+  uint16_t tag;
+  /*
+   Expected payload struct size in bytes, or `ASDL_NONE_U16` for bare or simple-sum variants.
+   */
+  uint16_t payload_size;
+  /*
+   Expected number of fields in `fields`.
+   */
+  uint16_t field_count;
+  /*
+   Array of `field_count` expected fields, or NULL when `field_count == 0`.
+   */
+  const struct AsdlExpectedField *fields;
+} AsdlExpectedCtor;
+
+/*
+ Expected descriptor for one `@stable` type, transitive inline product, or referenced simple sum.
+ */
+typedef struct AsdlExpectedType {
+  /*
+   Expected ASDL type name.
+   */
+  struct AsdlStr name;
+  /*
+   Expected type classification (`AsdlTypeKind`).
+   */
+  AsdlTypeKind kind;
+  /*
+   Expected storage encoding (`AsdlEnc`).
+   */
+  AsdlEnc enc;
+  /*
+   Expected product record size in bytes, or `0` for non-product types.
+   */
+  uint16_t record_size;
+  /*
+   Expected product record alignment in bytes, or `0` for non-product types.
+   */
+  uint8_t record_align;
+  /*
+   Required type flags (`ASDL_TYPE_FLAG_STABLE` for `@stable` types, or `0`).
+   */
+  uint8_t flags;
+  /*
+   Expected constructor count for sum types, or `0` for products.
+   */
+  uint16_t ctor_count;
+  /*
+   Expected field count for product types, or `0` for sums.
+   */
+  uint16_t field_count;
+  /*
+   Array of `ctor_count` expected constructors, or NULL when `ctor_count == 0`.
+   */
+  const struct AsdlExpectedCtor *ctors;
+  /*
+   Array of `field_count` expected fields, or NULL when `field_count == 0`.
+   */
+  const struct AsdlExpectedField *fields;
+} AsdlExpectedType;
+
+/*
  * Internal helpers for alignment-safe reads and UTF-8 validation.
  */
 
@@ -1446,6 +1548,237 @@ static inline bool asdl_validate_schema(const AsdlSchema *schema,
   return true;
 }
 
+static inline bool asdl_validate_expected_fields_(const AsdlSchema *schema,
+                                                  uint16_t field_off,
+                                                  uint16_t field_count,
+                                                  const AsdlExpectedField *expected_fields,
+                                                  uint16_t expected_count,
+                                                  AsdlStr *out_err) {
+  uint16_t k;
+  if (field_count != expected_count) {
+    asdl_set_err_(out_err, "expected field count mismatch");
+    return false;
+  }
+  if (expected_count == 0u) {
+    return true;
+  }
+  if (expected_fields == NULL) {
+    asdl_set_err_(out_err, "null expected field table");
+    return false;
+  }
+  if (schema->fields == NULL ||
+      (uint32_t)field_off + (uint32_t)field_count > (uint32_t)schema->field_count) {
+    asdl_set_err_(out_err, "field range out of bounds");
+    return false;
+  }
+  for (k = 0u; k < expected_count; ++k) {
+    const AsdlFieldInfo *f = &schema->fields[(size_t)field_off + (size_t)k];
+    const AsdlExpectedField *ef = &expected_fields[k];
+    const AsdlTypeInfo *target;
+    if ((ef->name.len > 0u && ef->name.ptr == NULL) ||
+        (ef->type_name.len > 0u && ef->type_name.ptr == NULL)) {
+      asdl_set_err_(out_err, "expected field has null name");
+      return false;
+    }
+    if (!asdl_str_eq_(asdl_schema_resolve_name(schema, f->name), ef->name.ptr, ef->name.len)) {
+      asdl_set_err_(out_err, "expected field name mismatch");
+      return false;
+    }
+    if (f->offset != ef->offset) {
+      asdl_set_err_(out_err, "expected field offset mismatch");
+      return false;
+    }
+    if (f->enc != ef->enc) {
+      asdl_set_err_(out_err, "expected field encoding mismatch");
+      return false;
+    }
+    if (f->flags != ef->flags) {
+      asdl_set_err_(out_err, "expected field flags mismatch");
+      return false;
+    }
+    if (schema->types == NULL || f->type_index >= schema->type_count) {
+      asdl_set_err_(out_err, "field type_index out of range");
+      return false;
+    }
+    target = &schema->types[f->type_index];
+    if (!asdl_str_eq_(asdl_schema_resolve_name(schema, target->name), ef->type_name.ptr,
+                      ef->type_name.len)) {
+      asdl_set_err_(out_err, "expected field target type mismatch");
+      return false;
+    }
+    if (ef->enc == ASDL_ENC_SEQ && target->enc != ef->elem_enc) {
+      asdl_set_err_(out_err, "expected sequence element encoding mismatch");
+      return false;
+    }
+  }
+  return true;
+}
+
+/*
+ * Validates that `schema` matches every expected `@stable` type, transitive
+ * inline plain product, and referenced simple sum in `expected[..count]`.
+ *
+ * When validation fails and `out_err` is non-NULL, this function writes a
+ * static error string to `out_err` without heap allocation.
+ */
+static inline bool asdl_validate_expected_types(const AsdlSchema *schema,
+                                                const AsdlExpectedType *expected,
+                                                size_t count,
+                                                AsdlStr *out_err) {
+  size_t i;
+  if (schema == NULL) {
+    asdl_set_err_(out_err, "null schema");
+    return false;
+  }
+  if (count == 0u) {
+    return true;
+  }
+  if (expected == NULL) {
+    asdl_set_err_(out_err, "null expected type table");
+    return false;
+  }
+  if (schema->type_count > 0u && schema->types == NULL) {
+    asdl_set_err_(out_err, "null type table");
+    return false;
+  }
+  for (i = 0u; i < count; ++i) {
+    const AsdlExpectedType *et = &expected[i];
+    uint16_t ty_idx = 0u;
+    const AsdlTypeInfo *t;
+    if (et->name.len > 0u && et->name.ptr == NULL) {
+      asdl_set_err_(out_err, "expected type has null name");
+      return false;
+    }
+    if ((et->flags & (uint8_t)(~ASDL_TYPE_FLAG_STABLE)) != 0u) {
+      asdl_set_err_(out_err, "expected type has unknown flags");
+      return false;
+    }
+    if (!asdl_schema_type_by_name(schema, et->name.ptr, et->name.len, &ty_idx)) {
+      asdl_set_err_(out_err, "expected type not found in schema");
+      return false;
+    }
+    t = &schema->types[ty_idx];
+    if (t->kind != et->kind) {
+      asdl_set_err_(out_err, "expected type kind mismatch");
+      return false;
+    }
+    if (t->enc != et->enc) {
+      asdl_set_err_(out_err, "expected type encoding mismatch");
+      return false;
+    }
+    if ((t->flags & et->flags) != et->flags) {
+      asdl_set_err_(out_err, "expected type flags mismatch");
+      return false;
+    }
+    if (et->kind == ASDL_TYPE_KIND_PRODUCT) {
+      if (et->ctor_count != 0u) {
+        asdl_set_err_(out_err, "expected product has constructors");
+        return false;
+      }
+      if (t->record_size != et->record_size) {
+        asdl_set_err_(out_err, "expected product record_size mismatch");
+        return false;
+      }
+      if (t->record_align != et->record_align) {
+        asdl_set_err_(out_err, "expected product record_align mismatch");
+        return false;
+      }
+      if (!asdl_validate_expected_fields_(schema, t->field_off, t->field_count, et->fields,
+                                          et->field_count, out_err)) {
+        return false;
+      }
+    } else if (et->kind == ASDL_TYPE_KIND_SIMPLE_SUM || et->kind == ASDL_TYPE_KIND_SUM) {
+      uint16_t j;
+      if (et->field_count != 0u) {
+        asdl_set_err_(out_err, "expected sum has product fields");
+        return false;
+      }
+      if (t->ctor_count != et->ctor_count) {
+        asdl_set_err_(out_err, "expected sum constructor count mismatch");
+        return false;
+      }
+      if (et->ctor_count > 0u && et->ctors == NULL) {
+        asdl_set_err_(out_err, "null expected constructor table");
+        return false;
+      }
+      if ((uint32_t)t->ctor_off + (uint32_t)t->ctor_count > (uint32_t)schema->ctor_count ||
+          (t->ctor_count > 0u && schema->ctors == NULL)) {
+        asdl_set_err_(out_err, "constructor range out of bounds");
+        return false;
+      }
+      for (j = 0u; j < et->ctor_count; ++j) {
+        const AsdlCtorInfo *c = &schema->ctors[(size_t)t->ctor_off + (size_t)j];
+        const AsdlExpectedCtor *ec = &et->ctors[j];
+        if (ec->name.len > 0u && ec->name.ptr == NULL) {
+          asdl_set_err_(out_err, "expected constructor has null name");
+          return false;
+        }
+        if (!asdl_str_eq_(asdl_schema_resolve_name(schema, c->name), ec->name.ptr, ec->name.len)) {
+          asdl_set_err_(out_err, "expected constructor name mismatch");
+          return false;
+        }
+        if (c->tag != ec->tag) {
+          asdl_set_err_(out_err, "expected constructor tag mismatch");
+          return false;
+        }
+        if (c->payload_size != ec->payload_size) {
+          asdl_set_err_(out_err, "expected constructor payload_size mismatch");
+          return false;
+        }
+        if (c->field_count != ec->field_count) {
+          asdl_set_err_(out_err, "expected constructor field_count mismatch");
+          return false;
+        }
+        if (et->kind == ASDL_TYPE_KIND_SUM &&
+            !asdl_validate_expected_fields_(schema, c->field_off, c->field_count, ec->fields,
+                                            ec->field_count, out_err)) {
+          return false;
+        }
+      }
+    } else {
+      asdl_set_err_(out_err, "unsupported expected type kind");
+      return false;
+    }
+  }
+  return true;
+}
+
+/*
+ * Resolves `count` ASDL type names in `names` into producer `type_index` values
+ * stored in `out_indices`.
+ */
+static inline bool asdl_resolve_type_names(const AsdlSchema *schema,
+                                           const AsdlStr *names,
+                                           size_t count,
+                                           uint16_t *out_indices,
+                                           AsdlStr *out_err) {
+  size_t i;
+  if (schema == NULL) {
+    asdl_set_err_(out_err, "null schema");
+    return false;
+  }
+  if (count == 0u) {
+    return true;
+  }
+  if (names == NULL || out_indices == NULL) {
+    asdl_set_err_(out_err, "null type name or output buffer");
+    return false;
+  }
+  for (i = 0u; i < count; ++i) {
+    uint16_t ty = 0u;
+    if (names[i].len > 0u && names[i].ptr == NULL) {
+      asdl_set_err_(out_err, "null type name");
+      return false;
+    }
+    if (!asdl_schema_type_by_name(schema, names[i].ptr, names[i].len, &ty)) {
+      asdl_set_err_(out_err, "type name not found in schema");
+      return false;
+    }
+    out_indices[i] = ty;
+  }
+  return true;
+}
+
 /*
  * O(1) node and sequence traversal.
  */
@@ -1774,6 +2107,41 @@ static inline bool asdl_seq_get(const AsdlSeqView *seq, uint32_t index, AsdlValu
   return true;
 }
 
+/* Resolves a non-null `@stable` port reference to a node cursor using a pre-resolved type index. */
+static inline bool asdl_port_node_by_index(const AsdlTree *tree,
+                                           AsdlPortRef port,
+                                           uint16_t type_index,
+                                           AsdlNode *out_node) {
+  uint8_t kind;
+  if (tree == NULL || tree->schema == NULL || port.ptr == NULL || out_node == NULL) {
+    return false;
+  }
+  if (tree->schema->types == NULL || type_index >= tree->schema->type_count) {
+    return false;
+  }
+  kind = tree->schema->types[type_index].kind;
+  if (kind != ASDL_TYPE_KIND_PRODUCT && kind != ASDL_TYPE_KIND_SUM) {
+    return false;
+  }
+  out_node->tree = tree;
+  out_node->ptr = port.ptr;
+  out_node->type_index = type_index;
+  return true;
+}
+
+/* Resolves an optional `@stable` port reference to a node cursor using a pre-resolved type index. */
+static inline bool asdl_opt_port_node_by_index(const AsdlTree *tree,
+                                               AsdlOptPortRef port,
+                                               uint16_t type_index,
+                                               AsdlNode *out_node) {
+  AsdlPortRef non_null;
+  if (port.ptr == NULL) {
+    return false;
+  }
+  non_null.ptr = port.ptr;
+  return asdl_port_node_by_index(tree, non_null, type_index, out_node);
+}
+
 /* Resolves a non-null `@stable` port reference to a node cursor by ASDL type name. */
 static inline bool asdl_port_node(const AsdlTree *tree,
                                   AsdlPortRef port,
@@ -1781,21 +2149,13 @@ static inline bool asdl_port_node(const AsdlTree *tree,
                                   size_t type_name_len,
                                   AsdlNode *out_node) {
   uint16_t ty = 0u;
-  uint8_t kind;
   if (tree == NULL || tree->schema == NULL || port.ptr == NULL || out_node == NULL) {
     return false;
   }
   if (!asdl_schema_type_by_name(tree->schema, type_name, type_name_len, &ty)) {
     return false;
   }
-  kind = tree->schema->types[ty].kind;
-  if (kind != ASDL_TYPE_KIND_PRODUCT && kind != ASDL_TYPE_KIND_SUM) {
-    return false;
-  }
-  out_node->tree = tree;
-  out_node->ptr = port.ptr;
-  out_node->type_index = ty;
-  return true;
+  return asdl_port_node_by_index(tree, port, ty, out_node);
 }
 
 /* Resolves an optional `@stable` port reference to a node cursor by ASDL type name. */
